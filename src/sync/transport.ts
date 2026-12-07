@@ -40,7 +40,7 @@ const MONEY_COLUMN_BY_TABLE: Partial<
 const NETWORK_ERROR_PATTERN =
   /^(typeerror|fetcherror|aborterror|timeouterror):|\b(fetch|network|offline|connection|econnrefused|enotfound|etimedout|err_network|load failed|failed to fetch)\b/i;
 
-function extractErrorMessage(err: unknown): string {
+export function extractErrorMessage(err: unknown): string {
   if (err instanceof Error) {
     return err.message || err.name;
   }
@@ -55,7 +55,7 @@ function extractErrorMessage(err: unknown): string {
   return String(err);
 }
 
-function isNetworkError(err: unknown, message: string): boolean {
+export function isNetworkError(err: unknown, message: string): boolean {
   if (err instanceof TypeError) {
     return true;
   }
@@ -63,7 +63,8 @@ function isNetworkError(err: unknown, message: string): boolean {
     err instanceof Error &&
     (err.name === 'AbortError' ||
       err.name === 'TimeoutError' ||
-      err.name === 'FetchError')
+      err.name === 'FetchError' ||
+      err.name === 'AuthRetryableFetchError')
   ) {
     return true;
   }

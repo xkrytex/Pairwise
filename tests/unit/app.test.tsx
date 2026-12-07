@@ -21,7 +21,8 @@ const mocks = vi.hoisted(() => ({
   onAuthStateChange: vi.fn(),
   loadHousehold: vi.fn(),
   createHousehold: vi.fn(),
-  addMember: vi.fn(),
+  createMember: vi.fn(),
+  resetMemberPassword: vi.fn(),
   signOut: vi.fn(),
   startSession: vi.fn(),
   signIn: vi.fn(),
@@ -41,7 +42,11 @@ vi.mock('../../src/lib/supabase', () => ({
 vi.mock('../../src/household/household', () => ({
   loadHousehold: mocks.loadHousehold,
   createHousehold: mocks.createHousehold,
-  addMember: mocks.addMember,
+}));
+
+vi.mock('../../src/household/members', () => ({
+  createMember: mocks.createMember,
+  resetMemberPassword: mocks.resetMemberPassword,
 }));
 
 vi.mock('../../src/auth/session', () => ({
@@ -110,7 +115,11 @@ beforeEach(() => {
     });
   mocks.loadHousehold.mockReset().mockResolvedValue(null);
   mocks.createHousehold.mockReset().mockResolvedValue('hh-1');
-  mocks.addMember.mockReset().mockResolvedValue({ ok: true });
+  mocks.createMember.mockReset().mockResolvedValue({
+    ok: true,
+    userId: 'user-2',
+  });
+  mocks.resetMemberPassword.mockReset().mockResolvedValue({ ok: true });
   mocks.signOut.mockReset().mockResolvedValue({ ok: true });
   mocks.startSession.mockReset().mockImplementation(() => stopSessionSpy);
   mocks.signIn.mockReset().mockResolvedValue({ ok: true });
@@ -278,13 +287,16 @@ describe('App', () => {
     expect(mocks.startSession).toHaveBeenCalledTimes(1);
     expect(stopSessionSpy).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByLabelText('Email anggota'), {
-      target: { value: 'istri@example.com' },
-    });
     fireEvent.change(screen.getByLabelText('Nama tampilan anggota'), {
       target: { value: 'Istri' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Tambah anggota' }));
+    fireEvent.change(screen.getByLabelText('Email anggota'), {
+      target: { value: 'istri@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Kata sandi awal'), {
+      target: { value: 'SandiKuat123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Buat akun' }));
 
     await waitFor(() => {
       expect(screen.getByText('Istri (member)')).toBeTruthy();

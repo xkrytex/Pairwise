@@ -1,6 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
 import {
-  addMember,
   createHousehold,
   loadHousehold,
   type HouseholdSupabaseClient,
@@ -174,77 +173,5 @@ describe('createHousehold', () => {
     await expect(
       createHousehold('Keluarga Harmoni', 'Suami', client),
     ).rejects.toThrow('ALREADY_IN_HOUSEHOLD');
-  });
-});
-
-describe('addMember', () => {
-  test('calls add_member RPC with p_household_id, p_email, p_display_name and returns ok: true', async () => {
-    const rpc = vi.fn().mockResolvedValue({
-      data: '33333333-3333-4333-8333-333333333333',
-      error: null,
-    });
-    const client = makeHouseholdClient({ rpc });
-
-    const result = await addMember('hh-1', 'istri@example.com', 'Istri', client);
-
-    expect(result).toEqual({ ok: true });
-    expect(rpc).toHaveBeenCalledWith('add_member', {
-      p_household_id: 'hh-1',
-      p_email: 'istri@example.com',
-      p_display_name: 'Istri',
-    });
-  });
-
-  test.each([
-    [
-      'USER_NOT_FOUND',
-      'Akun dengan email ini belum dibuat. Buat dulu di dashboard Supabase.',
-    ],
-    [
-      'NOT_ADMIN',
-      'Hanya admin rumah tangga yang bisa menambah anggota.',
-    ],
-    [
-      'ALREADY_IN_HOUSEHOLD',
-      'Akun ini sudah terdaftar di rumah tangga lain.',
-    ],
-  ])('maps RPC error %s to exact Indonesian message', async (code, expectedMessage) => {
-    const rpc = vi.fn().mockResolvedValue({
-      data: null,
-      error: { message: code },
-    });
-    const client = makeHouseholdClient({ rpc });
-
-    const result = await addMember('hh-1', 'istri@example.com', 'Istri', client);
-
-    expect(result).toEqual({ ok: false, message: expectedMessage });
-  });
-
-  test('maps network error from add_member RPC to offline Indonesian message', async () => {
-    const rpc = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
-    const client = makeHouseholdClient({ rpc });
-
-    const result = await addMember('hh-1', 'istri@example.com', 'Istri', client);
-
-    expect(result).toEqual({
-      ok: false,
-      message: 'Belum tersambung ke internet.',
-    });
-  });
-
-  test('maps unexpected add_member error to Indonesian fallback without em-dashes', async () => {
-    const rpc = vi.fn().mockResolvedValue({
-      data: null,
-      error: { message: 'UNEXPECTED_DB_ERROR' },
-    });
-    const client = makeHouseholdClient({ rpc });
-
-    const result = await addMember('hh-1', 'istri@example.com', 'Istri', client);
-
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.message.length).toBeGreaterThan(0);
-      expect(result.message).not.toContain('—');
-    }
   });
 });

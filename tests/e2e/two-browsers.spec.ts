@@ -84,10 +84,11 @@ test.describe.serial('two-browser household sync', () => {
   const suffix = crypto.randomUUID().slice(0, 8);
   const householdName = `Keluarga Uji ${suffix}`;
   const password = `TestPass-${suffix}!`;
+  const wifeEmail = `e2e-wife-${suffix}@example.com`;
+  const wifePassword = `WifePass-${suffix}!`;
 
   let admin: SupabaseClient | null = null;
   let husbandUser: TestUser | null = null;
-  let wifeUser: TestUser | null = null;
   let husbandContext: BrowserContext | null = null;
   let wifeContext: BrowserContext | null = null;
   let husbandPage: Page;
@@ -98,11 +99,6 @@ test.describe.serial('two-browser household sync', () => {
     husbandUser = await createTestUser(
       admin,
       `e2e-husband-${suffix}@example.com`,
-      password,
-    );
-    wifeUser = await createTestUser(
-      admin,
-      `e2e-wife-${suffix}@example.com`,
       password,
     );
 
@@ -119,6 +115,7 @@ test.describe.serial('two-browser household sync', () => {
     ]);
 
     if (admin && husbandUser) {
+      const userIdsToDelete = new Set<string>([husbandUser.id]);
       const { data: membership } = await admin
         .from('household_members')
         .select('household_id')
@@ -126,27 +123,33 @@ test.describe.serial('two-browser household sync', () => {
         .maybeSingle();
 
       if (membership?.household_id) {
+        const { data: members } = await admin
+          .from('household_members')
+          .select('user_id')
+          .eq('household_id', membership.household_id);
+
+        for (const member of members ?? []) {
+          if (typeof member.user_id === 'string' && member.user_id.length > 0) {
+            userIdsToDelete.add(member.user_id);
+          }
+        }
+
         await admin
           .from('households')
           .delete()
           .eq('id', membership.household_id);
       }
-    }
 
-    const activeAdmin = admin;
-    if (activeAdmin) {
-      const userIds = [husbandUser?.id, wifeUser?.id].filter(
-        (id): id is string => typeof id === 'string' && id.length > 0,
-      );
       await Promise.allSettled(
-        userIds.map((id) => activeAdmin.auth.admin.deleteUser(id)),
+        Array.from(userIdsToDelete).map((id) =>
+          admin!.auth.admin.deleteUser(id),
+        ),
       );
     }
   });
 
   test('husband signs in, creates household, adds wife; wife signs in and sees household name', async () => {
     expect(husbandUser).not.toBeNull();
-    expect(wifeUser).not.toBeNull();
 
     const husbandRealtimeReady = watchRealtimeSubscription(husbandPage);
     await husbandPage.goto('/');
@@ -179,25 +182,33 @@ test.describe.serial('two-browser household sync', () => {
     await expect(husbandPage.getByText('Tersinkron')).toBeVisible();
 
     await husbandPage
-      .getByLabel('Email anggota', { exact: true })
-      .fill(wifeUser!.email);
-    await husbandPage
       .getByLabel('Nama tampilan anggota', { exact: true })
       .fill('Istri');
     await husbandPage
-      .getByRole('button', { name: 'Tambah anggota', exact: true })
+      .getByLabel('Email anggota', { exact: true })
+      .fill(wifeEmail);
+    await husbandPage
+      .getByLabel('Kata sandi awal', { exact: true })
+      .fill(wifePassword);
+    await husbandPage
+      .getByRole('button', { name: 'Buat akun', exact: true })
       .click();
 
+    await expect(
+      husbandPage.getByText(
+        'Akun dibuat. Masukkan email dan kata sandi ini di HP anggota.',
+      ),
+    ).toBeVisible();
     await expect(
       husbandPage.getByRole('listitem').filter({ hasText: 'Istri' }),
     ).toBeVisible();
 
     const wifeRealtimeReady = watchRealtimeSubscription(wifePage);
     await wifePage.goto('/');
-    await wifePage.getByLabel('Email', { exact: true }).fill(wifeUser!.email);
+    await wifePage.getByLabel('Email', { exact: true }).fill(wifeEmail);
     await wifePage
       .getByLabel('Kata sandi', { exact: true })
-      .fill(wifeUser!.password);
+      .fill(wifePassword);
     await wifePage.getByRole('button', { name: 'Masuk', exact: true }).click();
 
     await expect(

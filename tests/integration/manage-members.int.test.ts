@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { addMember, createHousehold } from '../../src/household/household';
+import { createHousehold } from '../../src/household/household';
 import {
   createAdminClient,
   createDeviceForUser,
@@ -212,13 +212,12 @@ describe('manage-members edge function integration against local Supabase', () =
     );
     extraHouseholdIds.push(householdBId);
 
-    const addBResult = await addMember(
-      householdBId,
-      memberBUser.email,
-      'Anggota B',
-      adminBDevice.client,
-    );
-    expect(addBResult).toEqual({ ok: true });
+    const { error: addBError } = await adminBDevice.client.rpc('add_member', {
+      p_household_id: householdBId,
+      p_email: memberBUser.email,
+      p_display_name: 'Anggota B',
+    });
+    expect(addBError).toBeNull();
 
     const husbandToken = await getAccessToken(shared.husband.client);
     const res = await invokeManageMembers(husbandToken, {

@@ -4,7 +4,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { createDatabase, type AppDatabase } from '../../src/db/database';
-import { addMember, createHousehold } from '../../src/household/household';
+import { createHousehold } from '../../src/household/household';
 import { createSyncEngine } from '../../src/sync/engine';
 import { createSyncStatusStore } from '../../src/sync/status';
 import {
@@ -395,14 +395,15 @@ export async function setupHousehold(
       husband.client,
     );
 
-    const addResult = await addMember(
-      householdId,
-      wife.email,
-      'Istri',
-      husband.client,
-    );
-    if (!addResult.ok) {
-      throw new Error(`Failed to add wife to household: ${addResult.message}`);
+    const { error: addWifeError } = await husband.client.rpc('add_member', {
+      p_household_id: householdId,
+      p_email: wife.email,
+      p_display_name: 'Istri',
+    });
+    if (addWifeError) {
+      throw new Error(
+        `Failed to add wife to household: ${addWifeError.message}`,
+      );
     }
 
     if (outsider) {

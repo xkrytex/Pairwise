@@ -1,6 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabase } from '../lib/supabase';
-import { extractErrorMessage, isNetworkError } from '../sync/transport';
 
 export type HouseholdRole = 'admin' | 'member';
 
@@ -42,15 +41,6 @@ type MemberListRow = {
   role: string;
 };
 
-const ADD_MEMBER_ERROR_MESSAGES: ReadonlyArray<readonly [string, string]> = [
-  [
-    'USER_NOT_FOUND',
-    'Akun dengan email ini belum dibuat. Buat dulu di dashboard Supabase.',
-  ],
-  ['NOT_ADMIN', 'Hanya admin rumah tangga yang bisa menambah anggota.'],
-  ['ALREADY_IN_HOUSEHOLD', 'Akun ini sudah terdaftar di rumah tangga lain.'],
-];
-
 function toHouseholdRole(value: string): HouseholdRole {
   return value === 'admin' ? 'admin' : 'member';
 }
@@ -68,19 +58,6 @@ async function getCurrentUserId(
     return userRes.data.user?.id ?? null;
   }
   return null;
-}
-
-function mapAddMemberError(err: unknown): string {
-  const message = extractErrorMessage(err);
-  for (const [code, indonesian] of ADD_MEMBER_ERROR_MESSAGES) {
-    if (message.includes(code)) {
-      return indonesian;
-    }
-  }
-  if (isNetworkError(err, message)) {
-    return 'Belum tersambung ke internet.';
-  }
-  return 'Gagal menambahkan anggota. Coba lagi beberapa saat lagi.';
 }
 
 export async function loadHousehold(
@@ -165,27 +142,4 @@ export async function createHousehold(
   }
 
   return data;
-}
-
-export async function addMember(
-  householdId: string,
-  email: string,
-  displayName: string,
-  client: HouseholdSupabaseClient = getSupabase(),
-): Promise<{ ok: true } | { ok: false; message: string }> {
-  try {
-    const { error } = await client.rpc('add_member', {
-      p_household_id: householdId,
-      p_email: email,
-      p_display_name: displayName,
-    });
-
-    if (error) {
-      return { ok: false, message: mapAddMemberError(error) };
-    }
-
-    return { ok: true };
-  } catch (err) {
-    return { ok: false, message: mapAddMemberError(err) };
-  }
 }

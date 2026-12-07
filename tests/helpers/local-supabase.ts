@@ -160,6 +160,46 @@ export function createAdminClient(): SupabaseClient {
   });
 }
 
+export async function invokeManageMembers(
+  accessToken: string | null,
+  body: unknown,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const { supabaseUrl, supabaseAnonKey } = loadLocalSupabaseEnv();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: supabaseAnonKey,
+  };
+  if (accessToken !== null) {
+    headers.Authorization = `Bearer ${accessToken}`;
+  }
+
+  const response = await fetch(`${supabaseUrl}/functions/v1/manage-members`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+
+  const text = await response.text();
+  let parsed: Record<string, unknown> = {};
+  if (text.length > 0) {
+    try {
+      const json: unknown = JSON.parse(text);
+      if (typeof json === 'object' && json !== null && !Array.isArray(json)) {
+        parsed = json as Record<string, unknown>;
+      } else {
+        parsed = { raw: json };
+      }
+    } catch {
+      parsed = { raw: text };
+    }
+  }
+
+  return {
+    status: response.status,
+    body: parsed,
+  };
+}
+
 export async function createTestUser(
   adminClient: SupabaseClient,
   email: string,

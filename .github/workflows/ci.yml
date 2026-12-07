@@ -33,7 +33,7 @@ jobs:
       # Use the CLI pinned in package.json so CI matches local runs.
       # Mail, studio and logging containers are not used by the tests.
       - name: Start local Supabase
-        run: npx supabase start -x mailpit,studio,imgproxy,edge-runtime,logflare,vector,supavisor
+        run: npx supabase start -x mailpit,studio,imgproxy,logflare,vector,supavisor
 
       - name: Export local Supabase environment
         run: npx supabase status -o env > .env.test.local

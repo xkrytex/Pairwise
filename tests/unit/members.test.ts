@@ -326,21 +326,27 @@ describe('resetMemberPassword', () => {
 
   test('accepts an 8-character password and invokes manage-members', async () => {
     const invoke = vi.fn().mockResolvedValue({
-      data: { ok: true, userId: 'user-8' },
+      data: { ok: true },
       error: null,
     });
     const client = makeMemberClient({ invoke });
 
-    const result = await createMember(
+    const result = await resetMemberPassword(
       'hh-1',
-      'istri@example.com',
-      'Istri',
+      'user-2',
       '12345678',
       client,
     );
 
-    expect(result).toEqual({ ok: true, userId: 'user-8' });
-    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ ok: true });
+    expect(invoke).toHaveBeenCalledWith('manage-members', {
+      body: {
+        action: 'reset_password',
+        householdId: 'hh-1',
+        userId: 'user-2',
+        password: '12345678',
+      },
+    });
   });
 
   test('calls manage-members with reset_password payload and returns ok: true on 200', async () => {

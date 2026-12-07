@@ -171,12 +171,12 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         error: code,
       });
 
-      // Defer retry scheduling if a coalesced follow-up run will execute right away,
+      // Defer retry scheduling only if a coalesced full run will execute right away,
       // and keep any active backoff timer intact when a background pull fails.
       if (
         code === 'NETWORK' &&
         !stopped &&
-        queuedRun === null &&
+        (queuedRun === null || queuedRun.mode !== 'full') &&
         !isOffline() &&
         (mode === 'full' || retryTimer === null)
       ) {

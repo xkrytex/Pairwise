@@ -973,4 +973,77 @@ describe('createSyncEngine', () => {
     expect(await pendingCount(db)).toBe(0);
     expect(statusStore.get().state).toBe('synced');
   });
+
+  test('schedules network retry when full sync fails with NETWORK while only a realtime pull is queued', async () => {
+    let triggerRealtime: (() => void) | undefined;
+    const applyBlocker = createDeferred();
+
+    await writeLocal(
+      db,
+      'wallets',
+      makeWalletInput({
+        id: '11111111-1111-4111-8111-000000000041',
+        name: 'Tertunda Saat Realtime',
+      }),
+      BASE_NOW_MS,
+    );
+
+    let firstApply = true;
+    transport.onBeforeApply = async () => {
+      if (firstApply) {
+        firstApply = false;
+        await applyBlocker.promise;
+      }
+    };
+    const applySpy = vi.spyOn(transport, 'applyChanges');
+
+    engine = createSyncEngine({
+      db,
+      transport,
+      statusStore,
+      subscribeRealtime: (onChange) => {
+        triggerRealtime = onChange;
+        return () => {};
+      },
+      now: () => Date.now(),
+    });
+
+    engine.start();
+    await flushMicrotasks();
+    expect(applySpy).toHaveBeenCalledTimes(1);
+
+    // Queue a realtime pull while the initial full push is blocked in flight.
+    const remoteWallet = makeRemoteWallet(42, { name: 'Remote Saat Push Gagal' });
+    transport.seed('wallets', [remoteWallet]);
+    triggerRealtime?.();
+    await vi.advanceTimersByTimeAsync(300);
+    await flushMicrotasks();
+
+    // Fail the active full run with NETWORK; queued realtime pull executes and succeeds.
+    applyBlocker.reject(new SyncError('NETWORK', 'push dropped'));
+    await settleSync();
+
+    expect((await db.wallets.get(remoteWallet.id))?.name).toBe(
+      'Remote Saat Push Gagal',
+    );
+    expect(applySpy).toHaveBeenCalledTimes(1);
+    expect(await pendingCount(db)).toBe(1);
+    expect(statusStore.get()).toEqual({
+      state: 'error',
+      pending: 1,
+      lastSyncedAt: null,
+      error: 'NETWORK',
+    });
+
+    // The 2s backoff timer must still be scheduled and push the pending local write.
+    await vi.advanceTimersByTimeAsync(1_999);
+    await flushMicrotasks();
+    expect(applySpy).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await settleSync();
+    expect(applySpy).toHaveBeenCalledTimes(2);
+    expect(await pendingCount(db)).toBe(0);
+    expect(statusStore.get().state).toBe('synced');
+  });
 });

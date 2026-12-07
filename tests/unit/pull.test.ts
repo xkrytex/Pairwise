@@ -1,0 +1,450 @@
+import 'fake-indexeddb/auto';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { createDatabase, type AppDatabase } from '../../src/db/database';
+import { formatHlc, tick, type HlcState } from '../../src/sync/hlc';
+import { pendingCount, writeLocal } from '../../src/sync/local-write';
+import { pullChanges } from '../../src/sync/pull';
+import type { TransactionRow, WalletRow } from '../../src/sync/tables';
+import {
+  SyncError,
+  createSupabaseTransport,
+} from '../../src/sync/transport';
+import { FakeTransport } from '../helpers/fake-transport';
+
+const HOUSEHOLD_ID = '22222222-2222-4222-8222-222222222222';
+const REMOTE_NODE = 'f'.repeat(32);
+const BASE_NOW_MS = 1765100000000;
+
+let db: AppDatabase;
+let transport: FakeTransport;
+
+beforeEach(() => {
+  db = createDatabase(`keuangan-pull-test-${crypto.randomUUID()}`);
+  transport = new FakeTransport();
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  db.close();
+  await db.delete();
+});
+
+function makeRemoteWallet(
+  index: number,
+  overrides: Partial<WalletRow> = {},
+): WalletRow {
+  const padded = String(index).padStart(12, '0');
+  return {
+    id: `11111111-1111-4111-8111-${padded}`,
+    household_id: HOUSEHOLD_ID,
+    hlc: formatHlc({
+      wallMs: BASE_NOW_MS + index,
+      counter: 0,
+      nodeId: REMOTE_NODE,
+    }),
+    updated_by: '99999999-9999-4999-8999-999999999999',
+    deleted_at: null,
+    server_seq: index,
+    created_at: '2026-12-07T00:00:00.000Z',
+    name: `Dompet ${index}`,
+    kind: 'cash',
+    owner_user_id: null,
+    currency: 'IDR',
+    opening_balance: String(index * 1000),
+    reconciled_on: null,
+    sort_order: index,
+    ...overrides,
+  };
+}
+
+describe('pullChanges', () => {
+  test('pulls 1,200 rows across pages when pageSize = 500 and saves last server_seq cursor', async () => {
+    const wallets = Array.from({ length: 1200 }, (_, i) =>
+      makeRemoteWallet(i + 1),
+    );
+    transport.seed('wallets', wallets);
+
+    const result = await pullChanges(db, transport, 500, BASE_NOW_MS + 5000);
+
+    expect(result).toEqual({ received: 1200 });
+    expect(await db.wallets.count()).toBe(1200);
+    expect(await db.syncState.get('wallets')).toEqual({
+      table: 'wallets',
+      cursor: 1200,
+    });
+
+    const walletFetches = transport
+      .getFetchCalls()
+      .filter((call) => call.table === 'wallets');
+    expect(walletFetches).toEqual([
+      { table: 'wallets', afterSeq: 0, limit: 500 },
+      { table: 'wallets', afterSeq: 500, limit: 500 },
+      { table: 'wallets', afterSeq: 1000, limit: 500 },
+    ]);
+  });
+
+  test('does not overwrite an unsent local row whose hlc is newer than remote', async () => {
+    const walletId = '11111111-1111-4111-8111-000000000001';
+    const localRow = await writeLocal(
+      db,
+      'wallets',
+      {
+        id: walletId,
+        household_id: HOUSEHOLD_ID,
+        deleted_at: null,
+        created_at: '2026-12-07T00:00:00.000Z',
+        name: 'Dompet Lokal Terbaru',
+        kind: 'cash',
+        owner_user_id: null,
+        currency: 'IDR',
+        opening_balance: '500000',
+        reconciled_on: null,
+        sort_order: 0,
+      },
+      BASE_NOW_MS + 10_000,
+    );
+
+    transport.seed('wallets', [
+      makeRemoteWallet(1, {
+        id: walletId,
+        name: 'Dompet Remote Lama',
+        hlc: formatHlc({
+          wallMs: BASE_NOW_MS + 1000,
+          counter: 0,
+          nodeId: REMOTE_NODE,
+        }),
+        server_seq: 10,
+      }),
+    ]);
+
+    const result = await pullChanges(db, transport, 500, BASE_NOW_MS + 10_000);
+
+    expect(result).toEqual({ received: 1 });
+    expect(await db.wallets.get(walletId)).toEqual(localRow);
+    expect(await pendingCount(db)).toBe(1);
+    expect(await db.syncState.get('wallets')).toEqual({
+      table: 'wallets',
+      cursor: 10,
+    });
+  });
+
+  test('overwrites an unsent local row when remote hlc is newer', async () => {
+    const walletId = '11111111-1111-4111-8111-000000000002';
+    await writeLocal(
+      db,
+      'wallets',
+      {
+        id: walletId,
+        household_id: HOUSEHOLD_ID,
+        deleted_at: null,
+        created_at: '2026-12-07T00:00:00.000Z',
+        name: 'Dompet Lokal Lama',
+        kind: 'cash',
+        owner_user_id: null,
+        currency: 'IDR',
+        opening_balance: '100000',
+        reconciled_on: null,
+        sort_order: 0,
+      },
+      BASE_NOW_MS,
+    );
+
+    const remoteRow = makeRemoteWallet(1, {
+      id: walletId,
+      name: 'Dompet Remote Menang',
+      opening_balance: '900000',
+      hlc: formatHlc({
+        wallMs: BASE_NOW_MS + 20_000,
+        counter: 2,
+        nodeId: REMOTE_NODE,
+      }),
+      server_seq: 15,
+    });
+    transport.seed('wallets', [remoteRow]);
+
+    const result = await pullChanges(db, transport, 500, BASE_NOW_MS);
+
+    expect(result).toEqual({ received: 1 });
+    expect(await db.wallets.get(walletId)).toEqual(remoteRow);
+  });
+
+  test('after pulling ahead-of-clock remote rows, next tick() and writeLocal() produce hlc > every remote hlc', async () => {
+    const remoteMaxHlc = formatHlc({
+      wallMs: BASE_NOW_MS + 60_000,
+      counter: 9,
+      nodeId: REMOTE_NODE,
+    });
+    const earlierSeqLargerHlc = formatHlc({
+      wallMs: BASE_NOW_MS + 60_000,
+      counter: 8,
+      nodeId: REMOTE_NODE,
+    });
+
+    transport.seed('wallets', [
+      makeRemoteWallet(1, { hlc: remoteMaxHlc, server_seq: 1 }),
+      makeRemoteWallet(2, { hlc: earlierSeqLargerHlc, server_seq: 2 }),
+    ]);
+
+    // Fresh database with no prior hlcState in meta and a lagging local wall clock:
+    await pullChanges(db, transport, 500, BASE_NOW_MS);
+
+    const storedState = (await db.meta.get('hlcState'))?.value as HlcState;
+    expect(storedState).toBeDefined();
+    expect(storedState.wallMs).toBe(BASE_NOW_MS + 60_000);
+    expect(storedState.counter).toBe(10);
+
+    const nextTicked = formatHlc(tick(storedState, BASE_NOW_MS));
+    expect(nextTicked > remoteMaxHlc).toBe(true);
+
+    const written = await writeLocal(
+      db,
+      'wallets',
+      {
+        id: '11111111-1111-4111-8111-000000000099',
+        household_id: HOUSEHOLD_ID,
+        deleted_at: null,
+        created_at: '2026-12-07T00:00:00.000Z',
+        name: 'Dompet Baru',
+        kind: 'cash',
+        owner_user_id: null,
+        currency: 'IDR',
+        opening_balance: '0',
+        reconciled_on: null,
+        sort_order: 3,
+      },
+      BASE_NOW_MS,
+    );
+    expect(written.hlc > remoteMaxHlc).toBe(true);
+  });
+
+  test('persists page 1 cursor atomically so mid-pull network errors resume from last committed page', async () => {
+    const wallets = Array.from({ length: 5 }, (_, i) => makeRemoteWallet(i + 1));
+    transport.seed('wallets', wallets);
+
+    let fetchCount = 0;
+    transport.onBeforeFetch = (table) => {
+      if (table === 'wallets') {
+        fetchCount += 1;
+        if (fetchCount === 1) {
+          transport.failNext('NETWORK', 'dropped on page 2');
+        }
+      }
+    };
+
+    await expect(pullChanges(db, transport, 2, BASE_NOW_MS)).rejects.toSatisfy(
+      (err: unknown) => err instanceof SyncError && err.code === 'NETWORK',
+    );
+
+    expect(await db.wallets.count()).toBe(2);
+    expect(await db.syncState.get('wallets')).toEqual({
+      table: 'wallets',
+      cursor: 2,
+    });
+
+    transport.onBeforeFetch = undefined;
+    const resumed = await pullChanges(db, transport, 2, BASE_NOW_MS);
+    expect(resumed).toEqual({ received: 3 });
+    expect(await db.wallets.count()).toBe(5);
+    expect(await db.syncState.get('wallets')).toEqual({
+      table: 'wallets',
+      cursor: 5,
+    });
+  });
+
+  test('writes clean local rows even if not in outbox', async () => {
+    const walletId = '11111111-1111-4111-8111-000000000010';
+    const initial = makeRemoteWallet(1, { id: walletId, name: 'Awal', server_seq: 1 });
+    await db.wallets.put(initial);
+    await db.syncState.put({ table: 'wallets', cursor: 1 });
+
+    const updated = makeRemoteWallet(1, {
+      id: walletId,
+      name: 'Diperbarui Server',
+      server_seq: 2,
+    });
+    transport.seed('wallets', [updated]);
+
+    const result = await pullChanges(db, transport, 500, BASE_NOW_MS);
+
+    expect(result).toEqual({ received: 1 });
+    expect((await db.wallets.get(walletId))?.name).toBe('Diperbarui Server');
+    expect(await db.syncState.get('wallets')).toEqual({
+      table: 'wallets',
+      cursor: 2,
+    });
+  });
+
+  test('overwrites an unsent local row when remote hlc equals local hlc', async () => {
+    const walletId = '11111111-1111-4111-8111-000000000011';
+    const localRow = await writeLocal(
+      db,
+      'wallets',
+      {
+        id: walletId,
+        household_id: HOUSEHOLD_ID,
+        deleted_at: null,
+        created_at: '2026-12-07T00:00:00.000Z',
+        name: 'Versi Lokal',
+        kind: 'cash',
+        owner_user_id: null,
+        currency: 'IDR',
+        opening_balance: '100000',
+        reconciled_on: null,
+        sort_order: 0,
+      },
+      BASE_NOW_MS,
+    );
+
+    const remoteRow = makeRemoteWallet(1, {
+      id: walletId,
+      name: 'Versi Remote Tie',
+      hlc: localRow.hlc,
+      server_seq: 3,
+    });
+    transport.seed('wallets', [remoteRow]);
+
+    await pullChanges(db, transport, 500, BASE_NOW_MS);
+    expect(await db.wallets.get(walletId)).toEqual(remoteRow);
+  });
+
+  test('pulls wallets, categories, and transactions in one pass with independent cursors', async () => {
+    const wallet = makeRemoteWallet(1, { server_seq: 1 });
+    transport.seed('wallets', [wallet]);
+    transport.seed('categories', [
+      {
+        id: '33333333-3333-4333-8333-000000000001',
+        household_id: HOUSEHOLD_ID,
+        hlc: formatHlc({ wallMs: BASE_NOW_MS + 2, counter: 0, nodeId: REMOTE_NODE }),
+        updated_by: null,
+        deleted_at: null,
+        server_seq: 2,
+        created_at: '2026-12-07T00:00:00.000Z',
+        name: 'Makanan',
+        kind: 'expense',
+        parent_id: null,
+        icon: null,
+        group_kind: 'needs',
+        sort_order: 0,
+      },
+    ]);
+    transport.seed('transactions', [
+      {
+        id: '44444444-4444-4444-8444-000000000001',
+        household_id: HOUSEHOLD_ID,
+        hlc: formatHlc({ wallMs: BASE_NOW_MS + 3, counter: 0, nodeId: REMOTE_NODE }),
+        updated_by: null,
+        deleted_at: null,
+        server_seq: 3,
+        created_at: '2026-12-07T00:00:00.000Z',
+        kind: 'expense',
+        occurred_on: '2026-12-07',
+        wallet_id: wallet.id,
+        to_wallet_id: null,
+        amount: '45000',
+        category_id: '33333333-3333-4333-8333-000000000001',
+        paid_by: null,
+        note: 'Beras',
+        tags: ['dapur'],
+        parent_id: null,
+      },
+    ]);
+
+    const result = await pullChanges(db, transport, 500, BASE_NOW_MS + 10);
+
+    expect(result).toEqual({ received: 3 });
+    expect(await db.wallets.count()).toBe(1);
+    expect(await db.categories.count()).toBe(1);
+    expect(await db.transactions.count()).toBe(1);
+    expect(await db.syncState.get('wallets')).toEqual({ table: 'wallets', cursor: 1 });
+    expect(await db.syncState.get('categories')).toEqual({ table: 'categories', cursor: 2 });
+    expect(await db.syncState.get('transactions')).toEqual({ table: 'transactions', cursor: 3 });
+  });
+});
+
+describe('createSupabaseTransport.fetchChanges', () => {
+  test('queries ordered pages and normalizes bigint money columns and server_seq', async () => {
+    const limitMock = vi.fn().mockResolvedValueOnce({
+      data: [
+        {
+          ...makeRemoteWallet(1),
+          opening_balance: 1500000,
+          server_seq: '42',
+        },
+      ],
+      error: null,
+    });
+    const orderMock = vi.fn().mockReturnValue({ limit: limitMock });
+    const gtMock = vi.fn().mockReturnValue({ order: orderMock });
+    const selectMock = vi.fn().mockReturnValue({ gt: gtMock });
+    const fromMock = vi.fn().mockReturnValue({ select: selectMock });
+
+    const fakeClient = { from: fromMock } as unknown as SupabaseClient;
+    const supabaseTransport = createSupabaseTransport(fakeClient);
+
+    const rows = await supabaseTransport.fetchChanges('wallets', 10, 500);
+
+    expect(fromMock).toHaveBeenCalledWith('wallets');
+    expect(selectMock).toHaveBeenCalledWith('*');
+    expect(gtMock).toHaveBeenCalledWith('server_seq', 10);
+    expect(orderMock).toHaveBeenCalledWith('server_seq', { ascending: true });
+    expect(limitMock).toHaveBeenCalledWith(500);
+
+    expect(rows).toHaveLength(1);
+    const pulled = rows[0] as WalletRow;
+    expect(pulled.opening_balance).toBe('1500000');
+    expect(typeof pulled.opening_balance).toBe('string');
+    expect(pulled.server_seq).toBe(42);
+    expect(typeof pulled.server_seq).toBe('number');
+  });
+
+  test('normalizes transaction amount to decimal string and maps fetch errors to NETWORK', async () => {
+    const txRow: Omit<TransactionRow, 'amount' | 'server_seq'> & {
+      amount: number;
+      server_seq: string;
+    } = {
+      id: '44444444-4444-4444-8444-444444444444',
+      household_id: HOUSEHOLD_ID,
+      hlc: formatHlc({ wallMs: BASE_NOW_MS, counter: 0, nodeId: REMOTE_NODE }),
+      updated_by: null,
+      deleted_at: null,
+      server_seq: '77',
+      created_at: '2026-12-07T00:00:00.000Z',
+      kind: 'expense',
+      occurred_on: '2026-12-07',
+      wallet_id: '11111111-1111-4111-8111-000000000001',
+      to_wallet_id: null,
+      amount: 88000,
+      category_id: null,
+      paid_by: null,
+      note: null,
+      tags: [],
+      parent_id: null,
+    };
+
+    const limitMock = vi
+      .fn()
+      .mockResolvedValueOnce({ data: [txRow], error: null })
+      .mockResolvedValueOnce({
+        data: null,
+        error: { message: 'TypeError: Failed to fetch', code: '' },
+      });
+    const orderMock = vi.fn().mockReturnValue({ limit: limitMock });
+    const gtMock = vi.fn().mockReturnValue({ order: orderMock });
+    const selectMock = vi.fn().mockReturnValue({ gt: gtMock });
+    const fromMock = vi.fn().mockReturnValue({ select: selectMock });
+
+    const fakeClient = { from: fromMock } as unknown as SupabaseClient;
+    const supabaseTransport = createSupabaseTransport(fakeClient);
+
+    const rows = await supabaseTransport.fetchChanges('transactions', 0, 100);
+    expect((rows[0] as TransactionRow).amount).toBe('88000');
+    expect(rows[0]?.server_seq).toBe(77);
+
+    await expect(
+      supabaseTransport.fetchChanges('transactions', 77, 100),
+    ).rejects.toSatisfy(
+      (err: unknown) => err instanceof SyncError && err.code === 'NETWORK',
+    );
+  });
+});

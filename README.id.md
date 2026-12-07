@@ -18,7 +18,7 @@ npm run dev
 
 Setiap rumah tangga menjalankan project Supabase dan deployment GitHub Pages miliknya sendiri agar data keuangan tidak pernah melewati server pihak lain.
 
-1. **Buat project Supabase.** Daftar akun Supabase paket gratis (tanpa kartu kredit) lalu buat project baru. Catat URL project dan kunci publik `anon` dari menu **Project Settings -> API**.
+1. **Buat project Supabase.** Daftar akun Supabase paket gratis (tanpa kartu kredit) lalu buat project baru. Catat URL project dan **publishable key** (`sb_publishable_...`) dari menu **Project Settings -> API Keys**. Project lama menampilkan kunci `anon` (legacy); keduanya bisa dipakai. Jangan pernah memakai secret key (`sb_secret_...`) atau kunci `service_role` di sini.
 2. **Matikan pendaftaran umum.** Di dashboard Supabase, buka **Authentication -> Sign In / Providers** (atau **Auth Settings**), lalu matikan **Allow new users to sign up** dan **Confirm email**.
 3. **Buat akun pengguna rumah tangga.** Buka **Authentication -> Users -> Add user -> Create new user**, masukkan email dan kata sandi masing-masing pasangan, dan centang **Auto Confirm User** sebelum menyimpan.
 4. **Jalankan migrasi database.** Pasang Supabase CLI, masuk ke akun Supabase, tautkan project remote Anda, lalu kirim migrasi:
@@ -31,7 +31,7 @@ Setiap rumah tangga menjalankan project Supabase dan deployment GitHub Pages mil
 
 5. **Isi variabel repositori GitHub.** Fork atau push repositori ini ke repositori GitHub Anda sendiri, lalu buka **Settings -> Secrets and variables -> Actions -> Variables** dan tambahkan:
    - `VITE_SUPABASE_URL`: URL project Supabase Anda
-   - `VITE_SUPABASE_ANON_KEY`: kunci publik `anon` Supabase Anda
+   - `VITE_SUPABASE_ANON_KEY`: publishable key Supabase Anda (atau kunci `anon` legacy)
 
    > **Peringatan keamanan:** JANGAN PERNAH memasukkan kunci `service_role` Supabase ke variabel repositori, secret untuk build frontend, atau kode frontend apa pun. Kunci `service_role` melewati Row Level Security dan hanya boleh disimpan di sisi server seperti Script Properties pada Apps Script.
 

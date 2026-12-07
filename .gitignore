@@ -23,3 +23,7 @@ test-results/
 playwright-report/
 supabase/.temp/
 supabase/.branches/
+
+# Local AI assistant and MCP config (contains project ref)
+.mcp.json
+skills-lock.json

@@ -30,19 +30,16 @@ jobs:
       - name: Unit tests
         run: npm test
 
-      - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v1
-        with:
-          version: latest
-
+      # Use the CLI pinned in package.json so CI matches local runs.
+      # Mail, studio and logging containers are not used by the tests.
       - name: Start local Supabase
-        run: supabase start
+        run: npx supabase start -x mailpit,studio,imgproxy,edge-runtime,logflare,vector,supavisor
 
       - name: Export local Supabase environment
-        run: supabase status -o env > .env.test.local
+        run: npx supabase status -o env > .env.test.local
 
       - name: Database pgTAP tests
-        run: supabase test db
+        run: npx supabase test db
 
       - name: Two-device integration tests
         run: npm run test:int

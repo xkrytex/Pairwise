@@ -1,0 +1,541 @@
+import 'fake-indexeddb/auto';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { createDatabase, type AppDatabase } from '../../src/db/database';
+import type { Household } from '../../src/household/household';
+
+type AuthListener = (
+  event: string,
+  session: { user: { id: string; email?: string } } | null,
+) => void;
+
+const mocks = vi.hoisted(() => ({
+  getSession: vi.fn(),
+  onAuthStateChange: vi.fn(),
+  loadHousehold: vi.fn(),
+  createHousehold: vi.fn(),
+  addMember: vi.fn(),
+  signOut: vi.fn(),
+  startSession: vi.fn(),
+  signIn: vi.fn(),
+  notifySyncWrite: vi.fn(),
+  getAppDatabase: vi.fn(),
+}));
+
+vi.mock('../../src/lib/supabase', () => ({
+  getSupabase: () => ({
+    auth: {
+      getSession: mocks.getSession,
+      onAuthStateChange: mocks.onAuthStateChange,
+    },
+  }),
+}));
+
+vi.mock('../../src/household/household', () => ({
+  loadHousehold: mocks.loadHousehold,
+  createHousehold: mocks.createHousehold,
+  addMember: mocks.addMember,
+}));
+
+vi.mock('../../src/auth/session', () => ({
+  getAppDatabase: mocks.getAppDatabase,
+  notifySyncWrite: mocks.notifySyncWrite,
+  signIn: mocks.signIn,
+  signOut: mocks.signOut,
+  startSession: mocks.startSession,
+}));
+
+vi.mock('../../src/lib/storage', () => ({
+  requestPersistentStorage: vi.fn().mockResolvedValue('unsupported'),
+}));
+
+import { App } from '../../src/App';
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function makeHousehold(overrides: Partial<Household> = {}): Household {
+  return {
+    id: '22222222-2222-4222-8222-222222222222',
+    name: 'Keluarga Harmoni',
+    payday: 25,
+    timezone: 'Asia/Jakarta',
+    role: 'admin',
+    members: [
+      { userId: 'user-1', displayName: 'Suami', role: 'admin' },
+    ],
+    ...overrides,
+  };
+}
+
+let db: AppDatabase;
+let authListener: AuthListener | null = null;
+let stopSessionSpy: ReturnType<typeof vi.fn<() => void>>;
+
+beforeEach(() => {
+  db = createDatabase(`keuangan-app-test-${crypto.randomUUID()}`);
+  authListener = null;
+  stopSessionSpy = vi.fn<() => void>();
+
+  mocks.getAppDatabase.mockReturnValue(db);
+  mocks.getSession.mockReset().mockResolvedValue({
+    data: { session: null },
+    error: null,
+  });
+  mocks.onAuthStateChange
+    .mockReset()
+    .mockImplementation((listener: AuthListener) => {
+      authListener = listener;
+      return {
+        data: {
+          subscription: {
+            unsubscribe: vi.fn(),
+          },
+        },
+      };
+    });
+  mocks.loadHousehold.mockReset().mockResolvedValue(null);
+  mocks.createHousehold.mockReset().mockResolvedValue('hh-1');
+  mocks.addMember.mockReset().mockResolvedValue({ ok: true });
+  mocks.signOut.mockReset().mockResolvedValue({ ok: true });
+  mocks.startSession.mockReset().mockImplementation(() => stopSessionSpy);
+  mocks.signIn.mockReset().mockResolvedValue({ ok: true });
+  mocks.notifySyncWrite.mockReset();
+});
+
+afterEach(async () => {
+  cleanup();
+  vi.restoreAllMocks();
+  db.close();
+  await db.delete();
+});
+
+describe('App', () => {
+  test('never flashes Siapkan Rumah Tangga before initial loadHousehold resolves on reload', async () => {
+    const getSessionDeferred = createDeferred<{
+      data: { session: { user: { id: string; email?: string } } | null };
+      error: null;
+    }>();
+    const householdDeferred = createDeferred<Household | null>();
+    const headingsAtLoadStart: Array<string | null | undefined> = [];
+
+    mocks.getSession.mockReturnValue(getSessionDeferred.promise);
+    mocks.loadHousehold.mockImplementation(() => {
+      headingsAtLoadStart.push(document.querySelector('h1')?.textContent);
+      return householdDeferred.promise;
+    });
+
+    render(<App />);
+    expect(screen.getByText('Memuat sesi...')).toBeTruthy();
+
+    await act(async () => {
+      getSessionDeferred.resolve({
+        data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+        error: null,
+      });
+      await Promise.resolve();
+    });
+
+    expect(headingsAtLoadStart).toEqual(['Keuangan Rumah Tangga']);
+    expect(
+      screen.queryByRole('heading', { name: 'Siapkan Rumah Tangga' }),
+    ).toBeNull();
+    expect(screen.getByText('Memuat rumah tangga...')).toBeTruthy();
+
+    await act(async () => {
+      householdDeferred.resolve(makeHousehold());
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByRole('heading', { name: 'Keluarga Harmoni' }),
+    ).toBeTruthy();
+  });
+
+  test('never flashes Siapkan Rumah Tangga right after sign-in before loadHousehold settles', async () => {
+    const householdDeferred = createDeferred<Household | null>();
+    const headingsAtLoadStart: Array<string | null | undefined> = [];
+
+    mocks.loadHousehold.mockImplementation(() => {
+      headingsAtLoadStart.push(document.querySelector('h1')?.textContent);
+      return householdDeferred.promise;
+    });
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Masuk' })).toBeTruthy();
+    });
+
+    await act(async () => {
+      authListener?.('SIGNED_IN', {
+        user: { id: 'user-1', email: 'suami@example.com' },
+      });
+      await Promise.resolve();
+    });
+
+    expect(headingsAtLoadStart).toEqual(['Keuangan Rumah Tangga']);
+    expect(
+      screen.queryByRole('heading', { name: 'Siapkan Rumah Tangga' }),
+    ).toBeNull();
+    expect(screen.getByText('Memuat rumah tangga...')).toBeTruthy();
+
+    await act(async () => {
+      householdDeferred.resolve(null);
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByRole('heading', { name: 'Siapkan Rumah Tangga' }),
+    ).toBeTruthy();
+  });
+
+  test('shows loading screen and stops prior session immediately when user switches without sign-out', async () => {
+    const user2Deferred = createDeferred<Household | null>();
+    const headingsAtLoadStart: Array<string | null | undefined> = [];
+
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold
+      .mockResolvedValueOnce(makeHousehold({ id: 'hh-1', name: 'Keluarga Satu' }))
+      .mockImplementationOnce(() => {
+        headingsAtLoadStart.push(document.querySelector('h1')?.textContent);
+        return user2Deferred.promise;
+      });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Keluarga Satu' }),
+      ).toBeTruthy();
+    });
+    expect(mocks.startSession).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      authListener?.('SIGNED_IN', {
+        user: { id: 'user-2', email: 'istri@example.com' },
+      });
+      await Promise.resolve();
+    });
+
+    expect(headingsAtLoadStart).toEqual(['Keuangan Rumah Tangga']);
+    expect(screen.getByText('Memuat rumah tangga...')).toBeTruthy();
+    expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    expect(stopSessionSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      user2Deferred.resolve(makeHousehold({ id: 'hh-2', name: 'Keluarga Dua' }));
+      await Promise.resolve();
+    });
+
+    expect(
+      screen.getByRole('heading', { name: 'Keluarga Dua' }),
+    ).toBeTruthy();
+    expect(mocks.startSession).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not restart SyncEngine or Realtime channel when household members refresh', async () => {
+    const initialHousehold = makeHousehold();
+    const updatedHousehold = makeHousehold({
+      members: [
+        { userId: 'user-1', displayName: 'Suami', role: 'admin' },
+        { userId: 'user-2', displayName: 'Istri', role: 'member' },
+      ],
+    });
+
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold
+      .mockResolvedValueOnce(initialHousehold)
+      .mockResolvedValueOnce(updatedHousehold);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Keluarga Harmoni' }),
+      ).toBeTruthy();
+    });
+
+    expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    expect(stopSessionSpy).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText('Email anggota'), {
+      target: { value: 'istri@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Nama tampilan anggota'), {
+      target: { value: 'Istri' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah anggota' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Istri (member)')).toBeTruthy();
+    });
+
+    // Flush passive effects so any unintended startSession restart runs before asserting.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    expect(stopSessionSpy).not.toHaveBeenCalled();
+  });
+
+  test('uses guarded signOut with confirmation and cancel on householdError screen', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold.mockRejectedValue(new Error('network down'));
+    mocks.signOut.mockResolvedValueOnce({ ok: false, pending: 2 });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Gagal memuat data rumah tangga. Periksa koneksi lalu coba lagi.',
+        ),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keluar' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Ada 2 catatan yang belum terkirim. Keluar tetap?',
+        ),
+      ).toBeTruthy();
+    });
+
+    expect(mocks.signOut).toHaveBeenCalledTimes(1);
+    expect(mocks.signOut).toHaveBeenNthCalledWith(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Batal' }));
+    expect(
+      screen.queryByText(
+        'Ada 2 catatan yang belum terkirim. Keluar tetap?',
+      ),
+    ).toBeNull();
+
+    mocks.signOut.mockResolvedValueOnce({ ok: false, pending: 2 });
+    fireEvent.click(screen.getByRole('button', { name: 'Keluar' }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Keluar tetap' }),
+      ).toBeTruthy();
+    });
+
+    mocks.signOut.mockResolvedValueOnce({ ok: true });
+    fireEvent.click(screen.getByRole('button', { name: 'Keluar tetap' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Masuk' })).toBeTruthy();
+    });
+    expect(mocks.signOut).toHaveBeenNthCalledWith(3, { force: true });
+  });
+
+  test('disables sign-out button while pending and shows role="alert" error on householdError signOut failure', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold.mockRejectedValue(new Error('network down'));
+
+    const signOutDeferred = createDeferred<{ ok: true }>();
+    mocks.signOut.mockReturnValueOnce(signOutDeferred.promise);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Keluar' })).toBeTruthy();
+    });
+
+    const signOutButton = screen.getByRole('button', {
+      name: 'Keluar',
+    }) as HTMLButtonElement;
+    fireEvent.click(signOutButton);
+    expect(signOutButton.disabled).toBe(true);
+
+    await act(async () => {
+      signOutDeferred.reject(new Error('signOut failed'));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(signOutButton.disabled).toBe(false);
+    });
+
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts.length).toBeGreaterThanOrEqual(2);
+    expect(
+      alerts.some((el) => el.textContent?.includes('Gagal keluar dari akun')),
+    ).toBe(true);
+  });
+
+  test('disables sign-out button while pending and shows role="alert" error on HouseholdSetup signOut failure', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold.mockResolvedValue(null);
+
+    const signOutDeferred = createDeferred<{ ok: true }>();
+    mocks.signOut.mockReturnValueOnce(signOutDeferred.promise);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Siapkan Rumah Tangga' }),
+      ).toBeTruthy();
+    });
+
+    const signOutButton = screen.getByRole('button', {
+      name: 'Keluar',
+    }) as HTMLButtonElement;
+    fireEvent.click(signOutButton);
+    expect(signOutButton.disabled).toBe(true);
+
+    await act(async () => {
+      signOutDeferred.reject(new Error('signOut failed'));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(signOutButton.disabled).toBe(false);
+    });
+
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Gagal keluar dari akun');
+
+    mocks.signOut.mockResolvedValueOnce({ ok: false, pending: 1 });
+    fireEvent.click(signOutButton);
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Ada 1 catatan yang belum terkirim. Keluar tetap?',
+        ),
+      ).toBeTruthy();
+    });
+
+    const forceDeferred = createDeferred<{ ok: true }>();
+    mocks.signOut.mockReturnValueOnce(forceDeferred.promise);
+    const forceButton = screen.getByRole('button', {
+      name: 'Keluar tetap',
+    }) as HTMLButtonElement;
+    const cancelButton = screen.getByRole('button', {
+      name: 'Batal',
+    }) as HTMLButtonElement;
+    fireEvent.click(forceButton);
+    expect(forceButton.disabled).toBe(true);
+    expect(cancelButton.disabled).toBe(true);
+    expect(signOutButton.disabled).toBe(true);
+
+    await act(async () => {
+      forceDeferred.reject(new Error('force signOut failed'));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(forceButton.disabled).toBe(false);
+    });
+    expect(screen.getAllByRole('alert').some((el) => el.textContent?.includes('Gagal keluar dari akun'))).toBe(true);
+
+    mocks.signOut.mockResolvedValueOnce({ ok: true });
+    fireEvent.click(forceButton);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Masuk' })).toBeTruthy();
+    });
+  });
+
+  test('shows error alert and re-enables buttons when force sign-out fails on householdError screen', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold.mockRejectedValue(new Error('network down'));
+    mocks.signOut.mockResolvedValueOnce({ ok: false, pending: 3 });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Keluar' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keluar' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Keluar tetap' }),
+      ).toBeTruthy();
+    });
+
+    const forceDeferred = createDeferred<{ ok: true }>();
+    mocks.signOut.mockReturnValueOnce(forceDeferred.promise);
+    const forceButton = screen.getByRole('button', {
+      name: 'Keluar tetap',
+    }) as HTMLButtonElement;
+    fireEvent.click(forceButton);
+    expect(forceButton.disabled).toBe(true);
+
+    await act(async () => {
+      forceDeferred.reject(new Error('signOut error'));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(forceButton.disabled).toBe(false);
+    });
+    expect(
+      screen
+        .getAllByRole('alert')
+        .some((el) => el.textContent?.includes('Gagal keluar dari akun')),
+    ).toBe(true);
+  });
+
+  test('retries loading household when clicking Coba lagi on householdError screen', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(makeHousehold({ name: 'Keluarga Pulih' }));
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Coba lagi' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Coba lagi' }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Keluarga Pulih' }),
+      ).toBeTruthy();
+    });
+    expect(mocks.startSession).toHaveBeenCalledTimes(1);
+  });
+});

@@ -1,5 +1,5 @@
 begin;
-select plan(63);
+select plan(73);
 
 -- Helpers for row-count checks and deterministic HLC timestamps relative to transaction now().
 create function pg_temp.exec_row_count(stmt text) returns integer
@@ -14,7 +14,7 @@ begin
 end;
 $$;
 
-create function pg_temp.make_hlc(offset_ms bigint, node text default 'dev1') returns text
+create function pg_temp.make_hlc(offset_ms bigint, node text default 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') returns text
 language sql
 stable
 as $$
@@ -143,11 +143,11 @@ insert into public.household_members (household_id, user_id, role, display_name)
 
 -- Seed rows as postgres (auth.uid() is null) to verify nullable audit_log.changed_by.
 insert into public.wallets (id, household_id, hlc, name, kind) values
-  ('caaa0001-0000-0000-0000-000000000000', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', pg_temp.make_hlc(-120000, 'seed'), 'Dompet Awal A', 'cash'),
-  ('cbbb0001-0000-0000-0000-000000000000', 'cbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', pg_temp.make_hlc(-120000, 'seed'), 'Dompet B', 'bank');
+  ('caaa0001-0000-0000-0000-000000000000', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', pg_temp.make_hlc(-120000, '00000000000000000000000000000000'), 'Dompet Awal A', 'cash'),
+  ('cbbb0001-0000-0000-0000-000000000000', 'cbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', pg_temp.make_hlc(-120000, '00000000000000000000000000000000'), 'Dompet B', 'bank');
 
 insert into public.categories (id, household_id, hlc, name, kind) values
-  ('caaa0002-0000-0000-0000-000000000000', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', pg_temp.make_hlc(-120000, 'seed'), 'Kategori Awal A', 'expense');
+  ('caaa0002-0000-0000-0000-000000000000', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', pg_temp.make_hlc(-120000, '00000000000000000000000000000000'), 'Kategori Awal A', 'expense');
 
 select ok(
   exists (
@@ -250,7 +250,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0001-0000-0000-0000-000000000001',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-60000, 'dev1'),
+        'hlc', pg_temp.make_hlc(-60000, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
         'name', 'Dompet Tunai',
         'kind', 'cash',
         'opening_balance', '1250000'
@@ -294,7 +294,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0002-0000-0000-0000-000000000001',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-50000, 'dev1'),
+        'hlc', pg_temp.make_hlc(-50000, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
         'name', 'Belanja Harian',
         'kind', 'expense',
         'group_kind', 'needs'
@@ -323,7 +323,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0003-0000-0000-0000-000000000001',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-40000, 'dev1'),
+        'hlc', pg_temp.make_hlc(-40000, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
         'kind', 'expense',
         'occurred_on', '2026-12-07',
         'wallet_id', 'caaa0001-0000-0000-0000-000000000001',
@@ -386,7 +386,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0003-0000-0000-0000-000000000001',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-20000, 'dev2'),
+        'hlc', pg_temp.make_hlc(-20000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'kind', 'expense',
         'occurred_on', '2026-12-07',
         'wallet_id', 'caaa0001-0000-0000-0000-000000000001',
@@ -448,7 +448,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0003-0000-0000-0000-000000000001',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-30000, 'dev1'),
+        'hlc', pg_temp.make_hlc(-30000, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
         'kind', 'expense',
         'occurred_on', '2026-12-07',
         'wallet_id', 'caaa0001-0000-0000-0000-000000000001',
@@ -464,7 +464,7 @@ select is(
 select ok(
   (
     select amount = 350000::bigint
-      and hlc = pg_temp.make_hlc(-20000, 'dev2')
+      and hlc = pg_temp.make_hlc(-20000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')
       and server_seq = current_setting('test.tx1_seq_2')::bigint
     from public.transactions
     where id = 'caaa0003-0000-0000-0000-000000000001'
@@ -500,7 +500,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0003-0000-0000-0000-000000000001',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-20000, 'dev2'),
+        'hlc', pg_temp.make_hlc(-20000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'kind', 'expense',
         'occurred_on', '2026-12-07',
         'wallet_id', 'caaa0001-0000-0000-0000-000000000001',
@@ -541,7 +541,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0003-0000-0000-0000-000000000001',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-10000, 'dev2'),
+        'hlc', pg_temp.make_hlc(-10000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'deleted_at', '2026-12-07T12:00:00Z',
         'kind', 'expense',
         'occurred_on', '2026-12-07',
@@ -559,7 +559,7 @@ select is(
 select ok(
   (
     select deleted_at = '2026-12-07T12:00:00Z'::timestamptz
-      and hlc = pg_temp.make_hlc(-10000, 'dev2')
+      and hlc = pg_temp.make_hlc(-10000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb')
     from public.transactions
     where id = 'caaa0003-0000-0000-0000-000000000001'
   ),
@@ -574,7 +574,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0001-0000-0000-0000-000000000002',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-5000, 'dev2'),
+        'hlc', pg_temp.make_hlc(-5000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'name', 'Bank Mandiri',
         'kind', 'bank',
         'opening_balance', '5000000'
@@ -582,7 +582,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0001-0000-0000-0000-000000000001',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-90000, 'dev2'),
+        'hlc', pg_temp.make_hlc(-90000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'name', 'Dompet Tunai Lama',
         'kind', 'cash',
         'opening_balance', '100'
@@ -590,7 +590,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0001-0000-0000-0000-000000000000',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-5000, 'dev2'),
+        'hlc', pg_temp.make_hlc(-5000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'name', 'Dompet Awal Diperbarui',
         'kind', 'cash',
         'opening_balance', '200000'
@@ -624,7 +624,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0002-0000-0000-0000-000000000001',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-4000, 'dev2'),
+        'hlc', pg_temp.make_hlc(-4000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'name', 'Belanja Bulanan',
         'kind', 'expense',
         'group_kind', 'needs'
@@ -632,7 +632,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0002-0000-0000-0000-000000000000',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(-150000, 'dev2'),
+        'hlc', pg_temp.make_hlc(-150000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'name', 'Kategori Kalah',
         'kind', 'expense'
       )
@@ -650,7 +650,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0001-0000-0000-0000-000000000003',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(3600000, 'dev2'),
+        'hlc', pg_temp.make_hlc(3600000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'name', 'Batas 1 Jam',
         'kind', 'cash'
       )
@@ -673,14 +673,14 @@ select throws_ok(
       jsonb_build_object(
         'id', 'caaa0001-0000-0000-0000-000000000004',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(0, 'dev2'),
+        'hlc', pg_temp.make_hlc(0, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'name', 'Baris Valid Di Batch',
         'kind', 'cash'
       ),
       jsonb_build_object(
         'id', 'caaa0001-0000-0000-0000-000000000005',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(3600001, 'dev2'),
+        'hlc', pg_temp.make_hlc(3600001, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'name', 'Jam Masa Depan',
         'kind', 'cash'
       )
@@ -713,7 +713,7 @@ select throws_ok(
       jsonb_build_object(
         'id', 'caaa0003-0000-0000-0000-000000000009',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(7200000, 'dev2'),
+        'hlc', pg_temp.make_hlc(7200000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'kind', 'expense',
         'occurred_on', '2026-12-07',
         'wallet_id', 'caaa0001-0000-0000-0000-000000000001',
@@ -726,6 +726,169 @@ select throws_ok(
   'transaction with HLC 2 hours ahead raises CLOCK_AHEAD'
 );
 
+-- Malformed HLC rejections (22023 / INVALID_HLC) leave tables and audit_log untouched.
+select set_config(
+  'test.audit_count_before_invalid_hlc',
+  (select count(*)::text from public.audit_log),
+  true
+);
+
+select throws_ok(
+  $$select public.apply_changes(
+    'wallets',
+    jsonb_build_array(
+      jsonb_build_object(
+        'id', 'caaa0001-0000-0000-0000-000000000001',
+        'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        'hlc', '99999',
+        'name', 'Timpa Malformed',
+        'kind', 'cash'
+      )
+    )
+  )$$,
+  '22023',
+  'INVALID_HLC',
+  'malformed numeric HLC 99999 raises INVALID_HLC'
+);
+
+select ok(
+  (
+    select name = 'Dompet Tunai'
+      and hlc = pg_temp.make_hlc(-60000, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')
+    from public.wallets
+    where id = 'caaa0001-0000-0000-0000-000000000001'
+  ),
+  'rejected malformed HLC leaves existing wallet untouched'
+);
+
+select throws_ok(
+  $$select public.apply_changes(
+    'wallets',
+    jsonb_build_array(
+      jsonb_build_object(
+        'id', 'caaa0001-0000-0000-0000-000000000090',
+        'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        'name', 'Tanpa HLC',
+        'kind', 'cash'
+      )
+    )
+  )$$,
+  '22023',
+  'INVALID_HLC',
+  'missing hlc raises INVALID_HLC'
+);
+
+select throws_ok(
+  $$select public.apply_changes(
+    'wallets',
+    jsonb_build_array(
+      jsonb_build_object(
+        'id', 'caaa0001-0000-0000-0000-000000000091',
+        'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        'hlc', null,
+        'name', 'Null HLC',
+        'kind', 'cash'
+      )
+    )
+  )$$,
+  '22023',
+  'INVALID_HLC',
+  'null hlc raises INVALID_HLC'
+);
+
+select throws_ok(
+  $$select public.apply_changes(
+    'wallets',
+    jsonb_build_array(
+      jsonb_build_object(
+        'id', 'caaa0001-0000-0000-0000-000000000092',
+        'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        'hlc', pg_temp.make_hlc(0, 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'),
+        'name', 'Huruf Besar HLC',
+        'kind', 'cash'
+      )
+    )
+  )$$,
+  '22023',
+  'INVALID_HLC',
+  'uppercase hex nodeId in hlc raises INVALID_HLC'
+);
+
+select throws_ok(
+  $$select public.apply_changes(
+    'transactions',
+    jsonb_build_array(
+      jsonb_build_object(
+        'id', 'caaa0003-0000-0000-0000-000000000093',
+        'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        'hlc', pg_temp.make_hlc(0, 'dev1'),
+        'kind', 'expense',
+        'occurred_on', '2026-12-07',
+        'wallet_id', 'caaa0001-0000-0000-0000-000000000001',
+        'amount', '1000'
+      )
+    )
+  )$$,
+  '22023',
+  'INVALID_HLC',
+  'short nodeId in hlc raises INVALID_HLC'
+);
+
+select throws_ok(
+  $$select public.apply_changes(
+    'wallets',
+    jsonb_build_array(
+      jsonb_build_object(
+        'id', 'caaa0001-0000-0000-0000-000000000094',
+        'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        'hlc', pg_temp.make_hlc(0, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
+        'name', 'Valid Dalam Batch',
+        'kind', 'cash'
+      ),
+      jsonb_build_object(
+        'id', 'caaa0001-0000-0000-0000-000000000095',
+        'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        'hlc', '99999',
+        'name', 'Invalid Dalam Batch',
+        'kind', 'cash'
+      )
+    )
+  )$$,
+  '22023',
+  'INVALID_HLC',
+  'mixed batch containing malformed HLC raises INVALID_HLC'
+);
+
+select is(
+  (
+    select count(*)::int from public.wallets
+    where id in (
+      'caaa0001-0000-0000-0000-000000000090',
+      'caaa0001-0000-0000-0000-000000000091',
+      'caaa0001-0000-0000-0000-000000000092',
+      'caaa0001-0000-0000-0000-000000000094',
+      'caaa0001-0000-0000-0000-000000000095'
+    )
+  ),
+  0,
+  'failed INVALID_HLC calls write 0 wallet rows including valid sibling rows'
+);
+
+select is(
+  (
+    select count(*)::int from public.transactions
+    where id = 'caaa0003-0000-0000-0000-000000000093'
+  ),
+  0,
+  'failed INVALID_HLC transaction call writes 0 transaction rows'
+);
+
+select is(
+  (select count(*)::int from public.audit_log),
+  current_setting('test.audit_count_before_invalid_hlc')::int,
+  'failed INVALID_HLC calls write 0 audit_log rows'
+);
+
 -- Deferred FK: transaction pushed before its newly created wallet in one SQL transaction.
 select is(
   public.apply_changes(
@@ -734,7 +897,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0003-0000-0000-0000-000000000020',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(1000, 'dev2'),
+        'hlc', pg_temp.make_hlc(1000, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'kind', 'expense',
         'occurred_on', '2026-12-07',
         'wallet_id', 'caaa0001-0000-0000-0000-000000000020',
@@ -753,7 +916,7 @@ select is(
       jsonb_build_object(
         'id', 'caaa0001-0000-0000-0000-000000000020',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(1001, 'dev2'),
+        'hlc', pg_temp.make_hlc(1001, 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),
         'name', 'OVO',
         'kind', 'ewallet',
         'opening_balance', '0'
@@ -890,7 +1053,7 @@ select throws_ok(
       jsonb_build_object(
         'id', 'cbbb0001-0000-0000-0000-000000000099',
         'household_id', 'cbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
-        'hlc', pg_temp.make_hlc(1000, 'dev1'),
+        'hlc', pg_temp.make_hlc(1000, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
         'name', 'Serobot B',
         'kind', 'cash'
       )
@@ -908,7 +1071,7 @@ select throws_ok(
       jsonb_build_object(
         'id', 'cbbb0001-0000-0000-0000-000000000000',
         'household_id', 'caaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
-        'hlc', pg_temp.make_hlc(100000, 'dev1'),
+        'hlc', pg_temp.make_hlc(100000, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),
         'name', 'Timpa B',
         'kind', 'cash'
       )

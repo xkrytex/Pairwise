@@ -132,6 +132,15 @@ begin
   if exists (
     select 1
     from jsonb_array_elements(p_rows) as elem
+    where elem->>'hlc' is null
+       or elem->>'hlc' !~ '^[0-9]{15}-[0-9]{5}-[0-9a-f]{32}$'
+  ) then
+    raise exception 'INVALID_HLC' using errcode = '22023';
+  end if;
+
+  if exists (
+    select 1
+    from jsonb_array_elements(p_rows) as elem
     where left(elem->>'hlc', 15)::bigint > floor(extract(epoch from now()) * 1000)::bigint + 3600000
   ) then
     raise exception 'CLOCK_AHEAD' using errcode = 'P0001';

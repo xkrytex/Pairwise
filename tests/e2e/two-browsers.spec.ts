@@ -148,6 +148,7 @@ test.describe.serial('two-browser household sync', () => {
     expect(husbandUser).not.toBeNull();
     expect(wifeUser).not.toBeNull();
 
+    const husbandRealtimeReady = watchRealtimeSubscription(husbandPage);
     await husbandPage.goto('/');
     await husbandPage
       .getByLabel('Email', { exact: true })
@@ -203,7 +204,7 @@ test.describe.serial('two-browser household sync', () => {
       wifePage.getByRole('heading', { name: householdName }),
     ).toBeVisible();
     await expect(wifePage.getByText('Tersinkron')).toBeVisible();
-    await wifeRealtimeReady;
+    await Promise.all([husbandRealtimeReady, wifeRealtimeReady]);
   });
 
   test('husband adds wallet and Rp25.000 expense -> appears on wife page within 5s via realtime', async () => {

@@ -843,4 +843,134 @@ describe('createSyncEngine', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(applySpy).toHaveBeenCalledTimes(1);
   });
+
+  test('preserves CLOCK_AHEAD error state and keeps 60s polling paused across realtime pull', async () => {
+    let triggerRealtime: (() => void) | undefined;
+    const skewedTransport = new FakeTransport({ nowMs: () => BASE_NOW_MS });
+
+    await writeLocal(
+      db,
+      'wallets',
+      makeWalletInput({
+        id: '11111111-1111-4111-8111-000000000021',
+        name: 'Lokal Jam Maju',
+      }),
+      BASE_NOW_MS + 7_200_000,
+    );
+
+    engine = createSyncEngine({
+      db,
+      transport: skewedTransport,
+      statusStore,
+      subscribeRealtime: (onChange) => {
+        triggerRealtime = onChange;
+        return () => {};
+      },
+      now: () => BASE_NOW_MS,
+    });
+
+    engine.start();
+    await settleSync();
+
+    expect(statusStore.get()).toEqual({
+      state: 'error',
+      pending: 1,
+      lastSyncedAt: null,
+      error: 'CLOCK_AHEAD',
+    });
+    expect(skewedTransport.getApplyCalls()).toHaveLength(1);
+
+    const remoteWallet = makeRemoteWallet(22, { name: 'Dari Pasangan' });
+    skewedTransport.seed('wallets', [remoteWallet]);
+
+    triggerRealtime?.();
+    await vi.advanceTimersByTimeAsync(300);
+    await settleSync();
+
+    expect((await db.wallets.get(remoteWallet.id))?.name).toBe('Dari Pasangan');
+    expect(statusStore.get()).toEqual({
+      state: 'error',
+      pending: 1,
+      lastSyncedAt: null,
+      error: 'CLOCK_AHEAD',
+    });
+    expect(await pendingCount(db)).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    await flushMicrotasks();
+    expect(skewedTransport.getApplyCalls()).toHaveLength(1);
+    expect(statusStore.get().error).toBe('CLOCK_AHEAD');
+  });
+
+  test('preserves pending NETWORK retry timer and error state across realtime pull', async () => {
+    let triggerRealtime: (() => void) | undefined;
+    await writeLocal(
+      db,
+      'wallets',
+      makeWalletInput({
+        id: '11111111-1111-4111-8111-000000000031',
+        name: 'Menunggu Jaringan',
+      }),
+      BASE_NOW_MS,
+    );
+    const applySpy = vi.spyOn(transport, 'applyChanges');
+
+    engine = createSyncEngine({
+      db,
+      transport,
+      statusStore,
+      subscribeRealtime: (onChange) => {
+        triggerRealtime = onChange;
+        return () => {};
+      },
+      now: () => Date.now(),
+    });
+
+    transport.failNext('NETWORK', 'push offline');
+    engine.start();
+    await settleSync();
+
+    expect(applySpy).toHaveBeenCalledTimes(1);
+    expect(statusStore.get()).toEqual({
+      state: 'error',
+      pending: 1,
+      lastSyncedAt: null,
+      error: 'NETWORK',
+    });
+
+    const remoteWallet = makeRemoteWallet(32, { name: 'Remote Baru' });
+    transport.seed('wallets', [remoteWallet]);
+
+    // Realtime pull succeeds at t = 800ms (2,000ms retry timer at t = 2,000ms must remain active).
+    await vi.advanceTimersByTimeAsync(500);
+    triggerRealtime?.();
+    await vi.advanceTimersByTimeAsync(300);
+    await settleSync();
+
+    expect((await db.wallets.get(remoteWallet.id))?.name).toBe('Remote Baru');
+    expect(applySpy).toHaveBeenCalledTimes(1);
+    expect(statusStore.get()).toEqual({
+      state: 'error',
+      pending: 1,
+      lastSyncedAt: null,
+      error: 'NETWORK',
+    });
+
+    // If a second realtime pull itself fails with NETWORK, keep the earlier 2s timer intact.
+    await vi.advanceTimersByTimeAsync(200);
+    transport.failNext('NETWORK', 'pull blip');
+    triggerRealtime?.();
+    await vi.advanceTimersByTimeAsync(300);
+    await settleSync();
+
+    await vi.advanceTimersByTimeAsync(699);
+    await flushMicrotasks();
+    expect(applySpy).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1);
+    await settleSync();
+    expect(applySpy).toHaveBeenCalledTimes(2);
+    expect(await pendingCount(db)).toBe(0);
+    expect(statusStore.get().state).toBe('synced');
+  });
 });

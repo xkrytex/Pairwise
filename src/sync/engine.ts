@@ -108,7 +108,10 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
 
   async function executeSingleRun(mode: SyncMode): Promise<void> {
     syncEpoch += 1;
-    clearRetryTimer();
+    const prev = statusStore.get();
+    if (mode === 'full') {
+      clearRetryTimer();
+    }
 
     if (isOffline()) {
       const pending = await safePendingCount();
@@ -121,10 +124,12 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
       return;
     }
 
-    statusStore.update({
-      state: 'syncing',
-      error: null,
-    });
+    if (!(mode === 'pull' && prev.state === 'error')) {
+      statusStore.update({
+        state: 'syncing',
+        error: null,
+      });
+    }
 
     try {
       if (mode === 'full') {
@@ -134,7 +139,22 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
 
       const pending = await safePendingCount();
       syncEpoch += 1;
-      retryAttempt = 0;
+
+      if (mode === 'pull' && pending > 0 && prev.state === 'error') {
+        statusStore.set({
+          state: 'error',
+          pending,
+          lastSyncedAt: prev.lastSyncedAt,
+          error: prev.error,
+        });
+        return;
+      }
+
+      if (mode === 'full' || pending === 0) {
+        clearRetryTimer();
+        retryAttempt = 0;
+      }
+
       statusStore.set({
         state: pending > 0 ? 'local' : 'synced',
         pending,
@@ -151,8 +171,15 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         error: code,
       });
 
-      // Defer retry scheduling if a coalesced follow-up run will execute right away.
-      if (code === 'NETWORK' && !stopped && queuedRun === null && !isOffline()) {
+      // Defer retry scheduling if a coalesced follow-up run will execute right away,
+      // and keep any active backoff timer intact when a background pull fails.
+      if (
+        code === 'NETWORK' &&
+        !stopped &&
+        queuedRun === null &&
+        !isOffline() &&
+        (mode === 'full' || retryTimer === null)
+      ) {
         scheduleNetworkRetry();
       }
     }

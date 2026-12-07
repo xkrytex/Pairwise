@@ -1,0 +1,121 @@
+import Dexie, { type Table } from 'dexie';
+import type { AppDatabase } from '../db/database';
+import { formatHlc, tick, type HlcState } from './hlc';
+import type { RowFor, SyncedTable } from './tables';
+
+const DEVICE_ID_KEY = 'deviceId';
+const HLC_STATE_KEY = 'hlcState';
+
+export type LocalWriteInput<T extends SyncedTable> = Omit<
+  RowFor<T>,
+  'hlc' | 'updated_by' | 'server_seq'
+>;
+
+function syncedTable<T extends SyncedTable>(
+  db: AppDatabase,
+  table: T,
+): Table<RowFor<T>, string> {
+  return db.table<RowFor<T>, string>(table);
+}
+
+function isHlcState(value: unknown): value is HlcState {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const candidate = value as Record<string, unknown>;
+  return (
+    typeof candidate.wallMs === 'number' &&
+    typeof candidate.counter === 'number' &&
+    typeof candidate.nodeId === 'string'
+  );
+}
+
+async function ensureDeviceId(db: AppDatabase): Promise<string> {
+  const existing = await db.meta.get(DEVICE_ID_KEY);
+  if (existing && typeof existing.value === 'string') {
+    return existing.value;
+  }
+  const id = crypto.randomUUID().replace(/-/g, '').toLowerCase();
+  await db.meta.put({ key: DEVICE_ID_KEY, value: id });
+  return id;
+}
+
+export async function getDeviceId(db: AppDatabase): Promise<string> {
+  // Reuse the active transaction when called inside writeLocal; serialize concurrent standalone calls otherwise.
+  if (Dexie.currentTransaction) {
+    return ensureDeviceId(db);
+  }
+  return db.transaction('rw', db.meta, () => ensureDeviceId(db));
+}
+
+async function writeRowInTx<T extends SyncedTable>(
+  db: AppDatabase,
+  targetTable: Table<RowFor<T>, string>,
+  table: T,
+  row: LocalWriteInput<T>,
+  nowMs: number,
+  existingRow?: RowFor<T>,
+): Promise<RowFor<T>> {
+  const nodeId = await ensureDeviceId(db);
+  const metaHlc = await db.meta.get(HLC_STATE_KEY);
+  const currentState: HlcState = isHlcState(metaHlc?.value)
+    ? metaHlc.value
+    : { wallMs: 0, counter: 0, nodeId };
+
+  const nextState = tick(currentState, nowMs);
+  const hlc = formatHlc(nextState);
+  await db.meta.put({ key: HLC_STATE_KEY, value: nextState });
+
+  const existing = existingRow ?? (await targetTable.get(row.id));
+  const fullRow = {
+    ...row,
+    hlc,
+    updated_by: existing?.updated_by ?? null,
+    server_seq: existing?.server_seq ?? 0,
+  } as RowFor<T>;
+
+  await targetTable.put(fullRow);
+  await db.outbox.add({ table, rowId: row.id });
+
+  return fullRow;
+}
+
+export async function writeLocal<T extends SyncedTable>(
+  db: AppDatabase,
+  table: T,
+  row: LocalWriteInput<T>,
+  nowMs = Date.now(),
+): Promise<RowFor<T>> {
+  const targetTable = syncedTable(db, table);
+  return db.transaction('rw', [targetTable, db.outbox, db.meta], () =>
+    writeRowInTx(db, targetTable, table, row, nowMs),
+  );
+}
+
+export async function softDelete<T extends SyncedTable>(
+  db: AppDatabase,
+  table: T,
+  id: string,
+  nowMs = Date.now(),
+): Promise<RowFor<T>> {
+  const targetTable = syncedTable(db, table);
+  const deletedAt = new Date(nowMs).toISOString();
+  return db.transaction('rw', [targetTable, db.outbox, db.meta], async () => {
+    const existing = await targetTable.get(id);
+    if (!existing) {
+      throw new Error(`Row ${id} not found in ${table}`);
+    }
+    return writeRowInTx(
+      db,
+      targetTable,
+      table,
+      { ...existing, deleted_at: deletedAt },
+      nowMs,
+      existing,
+    );
+  });
+}
+
+export async function pendingCount(db: AppDatabase): Promise<number> {
+  return db.outbox.count();
+}

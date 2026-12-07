@@ -1,5 +1,5 @@
 begin;
-select plan(69);
+select plan(74);
 
 -- Test helper to capture affected row counts under the active RLS role.
 create function pg_temp.exec_row_count(stmt text) returns integer
@@ -528,6 +528,44 @@ select is(
   1,
   'deferred FK transaction survives immediate check once wallet exists'
 );
+
+-- Cross-household FK references must fail even when household_id passes RLS.
+select throws_ok(
+  $$insert into public.transactions (id, household_id, hlc, kind, occurred_on, wallet_id, amount)
+    values ('aaaa0003-0000-0000-0000-000000000091', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '001765100000040-00000-a', 'expense', '2026-12-07', 'bbbb0001-0000-0000-0000-000000000001', 1000)$$,
+  '23503',
+  null,
+  'cross-household wallet_id reference is rejected'
+);
+select throws_ok(
+  $$insert into public.transactions (id, household_id, hlc, kind, occurred_on, wallet_id, to_wallet_id, amount)
+    values ('aaaa0003-0000-0000-0000-000000000092', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '001765100000041-00000-a', 'transfer', '2026-12-07', 'aaaa0001-0000-0000-0000-000000000001', 'bbbb0001-0000-0000-0000-000000000001', 1000)$$,
+  '23503',
+  null,
+  'cross-household to_wallet_id reference is rejected'
+);
+select throws_ok(
+  $$insert into public.transactions (id, household_id, hlc, kind, occurred_on, wallet_id, amount, category_id)
+    values ('aaaa0003-0000-0000-0000-000000000093', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '001765100000042-00000-a', 'expense', '2026-12-07', 'aaaa0001-0000-0000-0000-000000000001', 1000, 'bbbb0002-0000-0000-0000-000000000001')$$,
+  '23503',
+  null,
+  'cross-household category_id reference is rejected'
+);
+select throws_ok(
+  $$insert into public.transactions (id, household_id, hlc, kind, occurred_on, wallet_id, amount, parent_id)
+    values ('aaaa0003-0000-0000-0000-000000000094', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '001765100000043-00000-a', 'expense', '2026-12-07', 'aaaa0001-0000-0000-0000-000000000001', 1000, 'bbbb0003-0000-0000-0000-000000000001')$$,
+  '23503',
+  null,
+  'cross-household transaction parent_id reference is rejected'
+);
+select throws_ok(
+  $$insert into public.categories (id, household_id, hlc, name, kind, parent_id)
+    values ('aaaa0002-0000-0000-0000-000000000095', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '001765100000044-00000-a', 'Sub B', 'expense', 'bbbb0002-0000-0000-0000-000000000001')$$,
+  '23503',
+  null,
+  'cross-household category parent_id reference is rejected'
+);
+set constraints all deferred;
 
 -- Focus check 5: removing member A from household_members immediately revokes all reads.
 reset role;

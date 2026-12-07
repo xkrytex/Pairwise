@@ -76,7 +76,9 @@ create table public.wallets (
   currency char(3) not null default 'IDR',
   opening_balance bigint not null default 0,
   reconciled_on date,
-  sort_order int not null default 0
+  sort_order int not null default 0,
+  -- Enables household-scoped composite FKs so RLS cannot be bypassed via cross-tenant references.
+  unique (household_id, id)
 );
 
 create table public.categories (
@@ -89,10 +91,13 @@ create table public.categories (
   created_at timestamptz not null default now(),
   name text not null check (char_length(name) between 1 and 60),
   kind text not null check (kind in ('income', 'expense')),
-  parent_id uuid references public.categories(id) deferrable initially deferred,
+  parent_id uuid,
   icon text,
   group_kind text check (group_kind in ('needs', 'wants', 'savings')),
-  sort_order int not null default 0
+  sort_order int not null default 0,
+  unique (household_id, id),
+  foreign key (household_id, parent_id)
+    references public.categories(household_id, id) deferrable initially deferred
 );
 
 create table public.transactions (
@@ -105,14 +110,23 @@ create table public.transactions (
   created_at timestamptz not null default now(),
   kind text not null check (kind in ('income', 'expense', 'transfer', 'adjustment')),
   occurred_on date not null,
-  wallet_id uuid not null references public.wallets(id) deferrable initially deferred,
-  to_wallet_id uuid references public.wallets(id) deferrable initially deferred,
+  wallet_id uuid not null,
+  to_wallet_id uuid,
   amount bigint not null,
-  category_id uuid references public.categories(id) deferrable initially deferred,
+  category_id uuid,
   paid_by uuid,
   note text check (char_length(note) <= 500),
   tags text[] not null default '{}'::text[],
-  parent_id uuid references public.transactions(id) deferrable initially deferred,
+  parent_id uuid,
+  unique (household_id, id),
+  foreign key (household_id, wallet_id)
+    references public.wallets(household_id, id) deferrable initially deferred,
+  foreign key (household_id, to_wallet_id)
+    references public.wallets(household_id, id) deferrable initially deferred,
+  foreign key (household_id, category_id)
+    references public.categories(household_id, id) deferrable initially deferred,
+  foreign key (household_id, parent_id)
+    references public.transactions(household_id, id) deferrable initially deferred,
   check (
     (kind = 'transfer' and to_wallet_id is not null and to_wallet_id <> wallet_id)
     or (kind <> 'transfer' and to_wallet_id is null)

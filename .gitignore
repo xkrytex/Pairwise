@@ -1,0 +1,25 @@
+# Internal workspace documents and assistant configurations
+riset/
+docs/superpowers/
+CLAUDE.md
+AGENTS.md
+GEMINI.md
+.claude/
+.agents/
+.gemini/
+.superpowers/
+
+# Dependencies and build output
+node_modules/
+dist/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Test and tool artifacts
+test-results/
+playwright-report/
+supabase/.temp/
+supabase/.branches/

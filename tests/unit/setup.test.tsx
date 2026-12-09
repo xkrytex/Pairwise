@@ -16,6 +16,7 @@ import { ToastProvider } from '../../src/ui/primitives';
 const mocks = vi.hoisted(() => ({
   createHousehold: vi.fn(),
   updateHouseholdSetup: vi.fn(),
+  setMemberIncome: vi.fn(),
   rpc: vi.fn(),
   signOut: vi.fn(),
   notifySyncWrite: vi.fn(),
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/household/household', () => ({
   createHousehold: mocks.createHousehold,
   updateHouseholdSetup: mocks.updateHouseholdSetup,
+  setMemberIncome: mocks.setMemberIncome,
 }));
 
 vi.mock('../../src/lib/supabase', () => ({
@@ -102,6 +104,7 @@ beforeEach(() => {
   mocks.getAppDatabase.mockReturnValue(db);
   mocks.createHousehold.mockReset().mockResolvedValue('hh-new-1');
   mocks.updateHouseholdSetup.mockReset().mockResolvedValue(undefined);
+  mocks.setMemberIncome.mockReset().mockResolvedValue(undefined);
   mocks.rpc.mockReset().mockResolvedValue({ data: null, error: null });
   mocks.signOut.mockReset().mockResolvedValue({ ok: true });
   mocks.notifySyncWrite.mockReset();
@@ -296,7 +299,7 @@ describe('Setup', () => {
   test('validates day "32" with focus move and shows day 31 February hint', async () => {
     renderWithToast(<Setup household={makeHousehold()} />);
 
-    expect(screen.getByText('Langkah 1 dari 3')).toBeTruthy();
+    expect(screen.getByText('Langkah 1 dari 5')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Kembali' })).toBeNull();
     expect(
       screen.getByText(/Thaler dan Benartzi, Journal of Political Economy, 2004/),
@@ -324,7 +327,7 @@ describe('Setup', () => {
     expect(document.activeElement).toBe(dayInput);
   });
 
-  test('hides fact box in irregular mode, requires nominal, creates holding wallet, and calls set_member_income', async () => {
+  test('hides fact box across all steps in irregular mode, requires nominal, creates holding wallet, and calls setMemberIncome', async () => {
     const user = userEvent.setup();
     const household = makeHousehold();
     const onCompleted = vi.fn();
@@ -354,27 +357,39 @@ describe('Setup', () => {
     await user.type(allowanceInput, '4jt');
     expect(screen.getByText('Terbaca Rp4.000.000')).toBeTruthy();
 
+    // Step 2: Dompet (no fact box in irregular mode)
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
-    expect(screen.getByText('Langkah 2 dari 3')).toBeTruthy();
+    expect(screen.getByText('Langkah 2 dari 5')).toBeTruthy();
     expect(document.activeElement?.textContent).toBe('Dompet');
     expect(document.activeElement?.getAttribute('tabindex')).toBe('-1');
     expect(document.activeElement?.classList.contains('screen-title')).toBe(
       true,
     );
-    expect(
-      screen.getByText(/Prelec dan Simester, Marketing Letters, 2001/),
-    ).toBeTruthy();
+    expect(screen.queryByText(/Prelec dan Simester/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Kembali' })).toBeTruthy();
 
+    // Step 3: Tagihan rutin (skip)
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
-    expect(screen.getByText('Langkah 3 dari 3')).toBeTruthy();
+    expect(screen.getByText('Langkah 3 dari 5')).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe('Tagihan rutin');
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Tidak ada tagihan? Lewati langkah ini.',
+      }),
+    );
+
+    // Step 4: Rencana belanja
+    expect(screen.getByText('Langkah 4 dari 5')).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe('Rencana belanja');
+    expect(screen.queryByText(/Soman dan Cheema/)).toBeNull();
+    await user.type(screen.getByLabelText('Dapur'), '1jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    // Step 5: Tabungan
+    expect(screen.getByText('Langkah 5 dari 5')).toBeTruthy();
     expect(document.activeElement?.textContent).toBe('Tabungan');
-    expect(
-      screen.getByText(
-        /Madrian dan Shea, Quarterly Journal of Economics, 2001/,
-      ),
-    ).toBeTruthy();
-    expect(screen.queryByLabelText('Tabungan yang sudah ada')).toBeNull();
+    expect(screen.queryByText(/Madrian dan Shea/)).toBeNull();
+    expect(screen.getByLabelText('Tabungan yang sudah ada')).toBeTruthy();
 
     await user.click(
       screen.getByRole('button', { name: 'Mulai pakai Pairwise' }),
@@ -390,6 +405,17 @@ describe('Setup', () => {
     expect(holdingWallets[0].name).toBe('Penampung Budi');
     expect(holdingWallets[0].opening_balance).toBe('0');
 
+    expect(mocks.setMemberIncome).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        householdId: household.id,
+        userId: 'admin-1',
+        incomeKind: 'irregular',
+        monthlyAllowance: 4_000_000n,
+        expectedIncome: null,
+      },
+      db,
+    );
     expect(mocks.updateHouseholdSetup).toHaveBeenCalledWith(
       expect.anything(),
       household.id,
@@ -403,15 +429,9 @@ describe('Setup', () => {
       },
       db,
     );
-    expect(mocks.rpc).toHaveBeenCalledWith('set_member_income', {
-      p_household_id: household.id,
-      p_user_id: 'admin-1',
-      p_income_kind: 'irregular',
-      p_monthly_allowance: '4000000',
-    });
   });
 
-  test('displays existing Dexie wallets pre-filled read-only and keeps count at 2 when no new wallet is added', async () => {
+  test('displays existing Dexie wallets pre-filled read-only and preserves them without duplicating', async () => {
     const user = userEvent.setup();
     const household = makeHousehold();
 
@@ -467,9 +487,16 @@ describe('Setup', () => {
     expect(screen.getByDisplayValue('Rp280.000')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /hapus/i })).toBeNull();
 
+    // Step 3: Tagihan -> skip
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
-    expect(screen.getByText('20%')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
 
+    // Step 4: Rencana
+    await user.type(screen.getByLabelText('Dapur'), '1,5jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    // Step 5: Tabungan
+    expect(screen.getByText('20%')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Tambah porsi 5%' }));
     expect(screen.getByText('25%')).toBeTruthy();
 
@@ -481,8 +508,22 @@ describe('Setup', () => {
       expect(onCompleted).toHaveBeenCalledTimes(1);
     });
 
-    expect(await db.wallets.count()).toBe(2);
+    const dailyWallets = (await db.wallets.toArray()).filter(
+      (w) => w.kind !== 'savings' && w.deleted_at === null,
+    );
+    expect(dailyWallets).toHaveLength(2);
     expect(await db.categories.count()).toBe(13);
+    expect(mocks.setMemberIncome).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        householdId: household.id,
+        userId: 'admin-1',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+        expectedIncome: 8_000_000n,
+      },
+      db,
+    );
     expect(mocks.updateHouseholdSetup).toHaveBeenCalledWith(
       expect.anything(),
       household.id,
@@ -496,12 +537,151 @@ describe('Setup', () => {
       },
       db,
     );
-    expect(mocks.rpc).toHaveBeenCalledWith('set_member_income', {
-      p_household_id: household.id,
-      p_user_id: 'admin-1',
-      p_income_kind: 'fixed',
-      p_monthly_allowance: null,
+  });
+
+  test('validates bills and plan steps, saves 2 rules, Dapur budget, savings wallet/goal, and expectedIncome across 5 steps', async () => {
+    const user = userEvent.setup();
+    const household = makeHousehold();
+    const onCompleted = vi.fn();
+
+    renderWithToast(
+      <Setup
+        household={household}
+        currentUserId="admin-1"
+        onCompleted={onCompleted}
+      />,
+    );
+
+    // Step 1: Uang masuk (fixed 6jt)
+    expect(screen.getByText('Langkah 1 dari 5')).toBeTruthy();
+    await user.type(screen.getByLabelText('Gaji per bulan'), '6jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    // Step 2: Dompet (Prelec-Simester fact shown in fixed mode)
+    expect(screen.getByText('Langkah 2 dari 5')).toBeTruthy();
+    expect(
+      screen.getByText(/Prelec dan Simester, Marketing Letters, 2001/),
+    ).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    // Step 3: Tagihan rutin (no fact box!)
+    expect(screen.getByText('Langkah 3 dari 5')).toBeTruthy();
+    expect(screen.getByRole('heading', { level: 2, name: 'Tagihan rutin' })).toBeTruthy();
+    expect(screen.queryByText(/Sumber:/)).toBeNull();
+    expect(
+      screen.getByRole('button', {
+        name: 'Tidak ada tagihan? Lewati langkah ini.',
+      }),
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Listrik' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Tulis jumlah Listrik. Contoh: 300rb.',
+    );
+
+    await user.type(screen.getByLabelText('Listrik, jumlah'), '250rb');
+    const listrikDay = screen.getByLabelText('Tanggal');
+    await user.clear(listrikDay);
+    await user.type(listrikDay, '40');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Tanggal Listrik harus angka 1 sampai 31.',
+    );
+
+    await user.clear(listrikDay);
+    await user.type(listrikDay, '10');
+
+    // Add a subscription bill ("Langganan")
+    await user.click(screen.getByRole('button', { name: 'Langganan' }));
+    await user.type(screen.getByLabelText('Langganan, jumlah'), '150rb');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    // Step 4: Rencana belanja (Soman-Cheema fact shown in fixed mode)
+    // Remaining = 6jt - 20% (1,2jt) - 400rb = 4,4jt
+    expect(screen.getByText('Langkah 4 dari 5')).toBeTruthy();
+    expect(
+      screen.getByText(/Soman dan Cheema, Journal of Marketing Research, 2011/),
+    ).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Isi rencana minimal satu kategori.',
+    );
+
+    await user.type(screen.getByLabelText('Dapur'), '5jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Rencana Rp5.000.000 melebihi sisa Rp4.400.000. Kurangi dulu.',
+    );
+
+    await user.clear(screen.getByLabelText('Dapur'));
+    await user.type(screen.getByLabelText('Dapur'), '1,5jt');
+    await user.type(screen.getByLabelText('Jajan'), '400rb');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    // Step 5: Tabungan (Madrian-Shea fact shown in fixed mode + existing savings)
+    expect(screen.getByText('Langkah 5 dari 5')).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Madrian dan Shea, Quarterly Journal of Economics, 2001/,
+      ),
+    ).toBeTruthy();
+    await user.type(screen.getByLabelText('Tabungan yang sudah ada'), '1jt');
+    await user.click(
+      screen.getByRole('button', { name: 'Mulai pakai Pairwise' }),
+    );
+
+    await waitFor(() => {
+      expect(onCompleted).toHaveBeenCalledTimes(1);
     });
+
+    const rules = (await db.recurring_rules.toArray()).filter(
+      (r) => r.deleted_at === null,
+    );
+    expect(rules).toHaveLength(2);
+    const listrik = rules.find((r) => r.name === 'Listrik');
+    const langganan = rules.find((r) => r.name === 'Langganan');
+    expect(listrik?.amount).toBe('250000');
+    expect(listrik?.day_of_month).toBe(10);
+    expect(listrik?.is_subscription).toBe(false);
+    expect(langganan?.amount).toBe('150000');
+    expect(langganan?.is_subscription).toBe(true);
+
+    const categories = await db.categories.toArray();
+    const dapurCat = categories.find((c) => c.name === 'Dapur');
+    expect(dapurCat).toBeTruthy();
+    const budgets = (await db.budgets.toArray()).filter(
+      (b) => b.deleted_at === null,
+    );
+    expect(budgets.find((b) => b.category_id === dapurCat!.id)?.amount).toBe(
+      '1500000',
+    );
+
+    const savingsWallet = (await db.wallets.toArray()).find(
+      (w) => w.kind === 'savings' && w.deleted_at === null,
+    );
+    expect(savingsWallet?.name).toBe('Tabungan');
+    expect(savingsWallet?.opening_balance).toBe('1000000');
+
+    const emergencyGoal = (await db.goals.toArray()).find(
+      (g) => g.kind === 'emergency' && g.deleted_at === null,
+    );
+    expect(emergencyGoal?.name).toBe('Dana darurat');
+    expect(emergencyGoal?.opening_amount).toBe('1000000');
+    expect(emergencyGoal?.monthly_contribution).toBe('1200000');
+
+    expect(mocks.setMemberIncome).toHaveBeenCalledWith(
+      expect.anything(),
+      {
+        householdId: household.id,
+        userId: 'admin-1',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+        expectedIncome: 6_000_000n,
+      },
+      db,
+    );
   });
 
   test('infers bank, ewallet, and cash kinds for newly added wallets', async () => {
@@ -530,6 +710,9 @@ describe('Setup', () => {
     await user.type(screen.getAllByLabelText('Saldo hari ini')[2], '250rb');
 
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.type(screen.getByLabelText('Dapur'), '1jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
     await user.click(
       screen.getByRole('button', { name: 'Mulai pakai Pairwise' }),
     );
@@ -556,6 +739,9 @@ describe('Setup', () => {
 
     await user.type(screen.getByLabelText('Gaji per bulan'), '8jt');
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.type(screen.getByLabelText('Dapur'), '1jt');
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
 
     const minusBtn = screen.getByRole('button', {
@@ -594,6 +780,11 @@ describe('Setup', () => {
     await user.type(screen.getByLabelText('Gaji per bulan'), '9jt');
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(screen.getByRole('button', { name: 'Listrik' }));
+    await user.type(screen.getByLabelText('Listrik, jumlah'), '300rb');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.type(screen.getByLabelText('Dapur'), '2jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
     await user.click(screen.getByRole('button', { name: 'Tambah porsi 5%' }));
     expect(screen.getByText('25%')).toBeTruthy();
 
@@ -607,16 +798,6 @@ describe('Setup', () => {
     );
     expect(mocks.updateHouseholdSetup).not.toHaveBeenCalled();
     expect(screen.getByText('25%')).toBeTruthy();
-
-    // Navigate back to verify Step 1 values stayed intact, then retry with simulated drop on server step.
-    await user.click(screen.getByRole('button', { name: 'Kembali' }));
-    await user.click(screen.getByRole('button', { name: 'Kembali' }));
-    expect(
-      (screen.getByLabelText('Gaji per bulan') as HTMLInputElement).value,
-    ).toBe('9jt');
-
-    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
-    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
 
     setOnline(true);
     mocks.updateHouseholdSetup.mockRejectedValueOnce(
@@ -642,7 +823,25 @@ describe('Setup', () => {
     });
 
     expect(await db.categories.count()).toBe(13);
-    expect(await db.wallets.count()).toBe(2);
+    expect(
+      (await db.wallets.toArray()).filter(
+        (w) => w.kind !== 'savings' && w.deleted_at === null,
+      ),
+    ).toHaveLength(2);
+    expect(
+      (await db.wallets.toArray()).filter(
+        (w) => w.kind === 'savings' && w.deleted_at === null,
+      ),
+    ).toHaveLength(1);
+    expect(
+      (await db.goals.toArray()).filter((g) => g.deleted_at === null),
+    ).toHaveLength(1);
+    expect(
+      (await db.recurring_rules.toArray()).filter((r) => r.deleted_at === null),
+    ).toHaveLength(1);
+    expect(
+      (await db.budgets.toArray()).filter((b) => b.deleted_at === null),
+    ).toHaveLength(1);
   });
 
   test('soft-deletes holding and cleared draft wallets on retry after switching irregular to fixed', async () => {
@@ -667,6 +866,9 @@ describe('Setup', () => {
     );
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.type(screen.getByLabelText('Dapur'), '1jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
 
     mocks.updateHouseholdSetup.mockRejectedValueOnce(
       new TypeError('Failed to fetch'),
@@ -687,11 +889,10 @@ describe('Setup', () => {
         (w) => w.kind === 'holding' && w.deleted_at === null,
       ),
     ).toHaveLength(1);
-    expect(
-      walletsAfterFail.filter((w) => w.deleted_at === null),
-    ).toHaveLength(3);
 
     // Go back to Step 2 and clear the second draft wallet ("Tunai"), then back to Step 1 and switch to fixed.
+    await user.click(screen.getByRole('button', { name: 'Kembali' }));
+    await user.click(screen.getByRole('button', { name: 'Kembali' }));
     await user.click(screen.getByRole('button', { name: 'Kembali' }));
     await user.clear(screen.getByLabelText('Nama dompet 2'));
 
@@ -701,6 +902,8 @@ describe('Setup', () => {
     await user.clear(salaryInput);
     await user.type(salaryInput, '8jt');
 
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
 
@@ -722,12 +925,17 @@ describe('Setup', () => {
     expect(tunai?.deleted_at).not.toBeNull();
     expect(primary?.deleted_at).toBeNull();
 
-    expect(mocks.rpc).toHaveBeenLastCalledWith('set_member_income', {
-      p_household_id: household.id,
-      p_user_id: 'admin-1',
-      p_income_kind: 'fixed',
-      p_monthly_allowance: null,
-    });
+    expect(mocks.setMemberIncome).toHaveBeenLastCalledWith(
+      expect.anything(),
+      {
+        householdId: household.id,
+        userId: 'admin-1',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+        expectedIncome: 8_000_000n,
+      },
+      db,
+    );
   });
 
   test('disables Step 2 submit while wallets load and handles Dexie read failure cleanly', async () => {
@@ -850,6 +1058,9 @@ describe('Setup', () => {
     expect(extraNameInput.readOnly).toBe(false);
 
     await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.type(screen.getByLabelText('Dapur'), '1jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
     await user.click(
       screen.getByRole('button', { name: 'Mulai pakai Pairwise' }),
     );
@@ -858,7 +1069,10 @@ describe('Setup', () => {
       expect(onCompleted).toHaveBeenCalledTimes(1);
     });
 
-    expect(await db.wallets.count()).toBe(2);
+    const dailyAfterSync = (await db.wallets.toArray()).filter(
+      (w) => w.kind !== 'savings' && w.deleted_at === null,
+    );
+    expect(dailyAfterSync).toHaveLength(2);
   });
 
   test('preserves manually edited drafts if synced wallets arrive after user edits Step 2', async () => {

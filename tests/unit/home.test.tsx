@@ -709,8 +709,9 @@ describe('Home stage 1', () => {
     ).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Kopi pagi/ }));
+    const txDialog = screen.getByRole('dialog');
     expect(
-      screen.getByText('Rincian catatan hadir di pembaruan berikutnya.'),
+      within(txDialog).getByRole('heading', { name: 'Kopi pagi' }),
     ).toBeTruthy();
   });
 

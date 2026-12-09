@@ -2,10 +2,10 @@ import { useContext } from 'react';
 import { HouseholdSetup } from '../dev/HouseholdSetup';
 import type { Household } from '../household/household';
 import { Home } from '../screens/Home';
+import { RecordSheet } from '../sheets/RecordSheet';
 import { Icon } from '../ui/icons';
 import {
   Hero,
-  SHEET_TITLE_ID,
   SheetProvider,
   ToastProvider,
   useSheet,
@@ -36,15 +36,12 @@ function AppShellContent({
 
   function handleOpenCatat(opener: HTMLElement) {
     openSheet(
-      <>
-        <h2 id={SHEET_TITLE_ID}>Catat</h2>
-        <p className="plain">Pencatatan cepat hadir di langkah berikutnya.</p>
-        <div className="btn-row">
-          <button type="button" className="secondary" onClick={closeSheet}>
-            Tutup
-          </button>
-        </div>
-      </>,
+      <RecordSheet
+        mode="new"
+        household={household}
+        userId={currentUserId}
+        onClose={closeSheet}
+      />,
       opener,
     );
   }

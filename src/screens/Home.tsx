@@ -33,6 +33,7 @@ import { formatRupiah } from '../lib/money';
 import { dayIndex, periodFor } from '../lib/period';
 import { InstallSheet } from '../sheets/InstallSheet';
 import { RestoreSheet } from '../sheets/RestoreSheet';
+import { TxInfoSheet } from '../sheets/TxInfoSheet';
 import {
   syncStatusStore,
   useSyncStatus,
@@ -43,7 +44,7 @@ import type {
   TransactionRow,
   WalletRow,
 } from '../sync/tables';
-import { Hero, Notice, Row, useSheet, useToast } from '../ui/primitives';
+import { Hero, Notice, Row, useSheet } from '../ui/primitives';
 
 export type HomeProps = {
   household: Household;
@@ -110,7 +111,6 @@ export function Home({
   const activeDb = db ?? database ?? getAppDatabase();
   const { push } = useNavigation();
   const { openSheet, closeSheet } = useSheet();
-  const { say } = useToast();
   const connection = useConnection(syncStore);
   const syncStatus = useSyncStatus(syncStore);
 
@@ -432,7 +432,17 @@ export function Home({
                               if (onSelectTx) {
                                 onSelectTx(tx, event.currentTarget);
                               } else {
-                                say('Rincian catatan hadir di pembaruan berikutnya.');
+                                openSheet(
+                                  <TxInfoSheet
+                                    tx={tx}
+                                    household={household}
+                                    userId={currentUserId}
+                                    db={activeDb}
+                                    today={currentToday}
+                                    onClose={closeSheet}
+                                  />,
+                                  event.currentTarget,
+                                );
                               }
                             }}
                           />

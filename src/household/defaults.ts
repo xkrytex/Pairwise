@@ -82,3 +82,53 @@ export async function seedCategories(
 
   return added;
 }
+
+export async function findOrCreateSystemCategory(
+  db: AppDatabase,
+  householdId: string,
+  name: string,
+  kind: CategoryKind,
+  groupKind: CategoryGroupKind | null,
+  nowMs = Date.now(),
+): Promise<CategoryRow> {
+  const target = normalizeCategoryName(name);
+  const rows = await db.categories
+    .where('household_id')
+    .equals(householdId)
+    .toArray();
+
+  const existing = rows.find(
+    (row) =>
+      row.deleted_at === null &&
+      row.kind === kind &&
+      normalizeCategoryName(row.name) === target,
+  );
+  if (existing) {
+    return existing;
+  }
+
+  let maxSortOrder = -1;
+  for (const row of rows) {
+    if (row.sort_order > maxSortOrder) {
+      maxSortOrder = row.sort_order;
+    }
+  }
+
+  return writeLocal(
+    db,
+    'categories',
+    {
+      id: crypto.randomUUID(),
+      household_id: householdId,
+      name,
+      kind,
+      parent_id: null,
+      icon: null,
+      group_kind: groupKind,
+      sort_order: maxSortOrder + 1,
+      deleted_at: null,
+      created_at: new Date(nowMs).toISOString(),
+    },
+    nowMs,
+  );
+}

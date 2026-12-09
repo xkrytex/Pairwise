@@ -68,6 +68,17 @@ export function isDailyWallet(w: WalletRow): boolean {
   return w.kind === 'cash' || w.kind === 'bank' || w.kind === 'ewallet';
 }
 
+export function isMovableWallet(w: WalletRow): boolean {
+  return isDailyWallet(w) || w.kind === 'holding';
+}
+
+export function sortWallets(wallets: WalletRow[]): WalletRow[] {
+  return [...wallets].sort(
+    (a, b) =>
+      a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at),
+  );
+}
+
 export function inPeriod(tx: TransactionRow, p: Period): boolean {
   return (
     tx.deleted_at === null &&

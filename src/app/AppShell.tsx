@@ -3,6 +3,7 @@ import { HouseholdSetup } from '../dev/HouseholdSetup';
 import type { Household } from '../household/household';
 import { History } from '../screens/History';
 import { Home } from '../screens/Home';
+import { Wallets } from '../screens/Wallets';
 import { RecordSheet } from '../sheets/RecordSheet';
 import { Icon } from '../ui/icons';
 import {
@@ -60,19 +61,10 @@ function AppShellContent({
 
     if (topStack === 'wallets') {
       return (
-        <>
-          <Hero
-            title="Dompet"
-            back
-            onBack={back}
-            onSettings={() => push('settings')}
-          />
-          <div className="pad">
-            <div className="section">
-              <p className="plain meta">Dompet harian dan simpanan terpisah.</p>
-            </div>
-          </div>
-        </>
+        <Wallets
+          household={household}
+          currentUserId={currentUserId}
+        />
       );
     }
 

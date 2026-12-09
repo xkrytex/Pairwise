@@ -1,4 +1,4 @@
-import Dexie, { type Table } from 'dexie';
+import Dexie, { type Table, type Transaction } from 'dexie';
 import type { AppDatabase } from '../db/database';
 import { formatHlc, tick, type HlcState } from './hlc';
 import type { RowFor, SyncedTable } from './tables';
@@ -80,6 +80,18 @@ async function writeRowInTx<T extends SyncedTable>(
   return fullRow;
 }
 
+function canReuseTransaction(
+  db: AppDatabase,
+  tx: Transaction | null | undefined,
+  requiredTables: readonly string[],
+): boolean {
+  if (!tx || !tx.active || tx.db !== db || tx.mode !== 'readwrite') {
+    return false;
+  }
+  const activeStores = new Set(tx.storeNames);
+  return requiredTables.every((name) => activeStores.has(name));
+}
+
 export async function writeLocal<T extends SyncedTable>(
   db: AppDatabase,
   table: T,
@@ -87,6 +99,9 @@ export async function writeLocal<T extends SyncedTable>(
   nowMs = Date.now(),
 ): Promise<RowFor<T>> {
   const targetTable = syncedTable(db, table);
+  if (canReuseTransaction(db, Dexie.currentTransaction, [table, 'outbox', 'meta'])) {
+    return writeRowInTx(db, targetTable, table, row, nowMs);
+  }
   return db.transaction('rw', [targetTable, db.outbox, db.meta], () =>
     writeRowInTx(db, targetTable, table, row, nowMs),
   );
@@ -100,7 +115,7 @@ export async function softDelete<T extends SyncedTable>(
 ): Promise<RowFor<T>> {
   const targetTable = syncedTable(db, table);
   const deletedAt = new Date(nowMs).toISOString();
-  return db.transaction('rw', [targetTable, db.outbox, db.meta], async () => {
+  const run = async () => {
     const existing = await targetTable.get(id);
     if (!existing) {
       throw new Error(`Row ${id} not found in ${table}`);
@@ -113,7 +128,11 @@ export async function softDelete<T extends SyncedTable>(
       nowMs,
       existing,
     );
-  });
+  };
+  if (canReuseTransaction(db, Dexie.currentTransaction, [table, 'outbox', 'meta'])) {
+    return run();
+  }
+  return db.transaction('rw', [targetTable, db.outbox, db.meta], run);
 }
 
 export async function pendingCount(db: AppDatabase): Promise<number> {

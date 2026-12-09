@@ -526,6 +526,49 @@ describe('describeTx', () => {
     );
     expect(taggedTransfer.meta).toBe('BCA ke Tunai, Rina, #mudik2027');
   });
+
+  test('formats debt adjustment and annual cost goal expense and filters them into move/out groups', () => {
+    const ctx = makeContext();
+    ctx.wallets.set('w-save', makeWallet('w-save', 'Tabungan Jago', 'savings'));
+
+    const debtTx = makeTx('tx-debt', {
+      kind: 'adjustment',
+      wallet_id: 'w-bca',
+      category_id: null,
+      paid_by: 'me',
+      amount: '-250000',
+      note: 'Bayar utang ke Kak Dewi',
+      debt_id: 'd-dewi',
+    });
+    const debtView = describeTx(debtTx, ctx);
+    expect(debtView).toEqual({
+      title: 'Bayar utang ke Kak Dewi',
+      meta: 'BCA, Kamu',
+      amount: '-Rp250.000',
+      sign: '-',
+    });
+    expect(matchesFilter(debtTx, debtView, { q: '', type: 'move', walletId: null })).toBe(true);
+    expect(matchesFilter(debtTx, debtView, { q: '', type: 'out', walletId: null })).toBe(false);
+
+    const annualTx = makeTx('tx-annual', {
+      kind: 'expense',
+      wallet_id: 'w-save',
+      category_id: null,
+      paid_by: 'me',
+      amount: '450000',
+      note: 'Pajak motor',
+      goal_id: 'g-stnk',
+    });
+    const annualView = describeTx(annualTx, ctx);
+    expect(annualView).toEqual({
+      title: 'Pajak motor',
+      meta: 'Biaya tahunan, dari Tabungan Jago, Kamu',
+      amount: 'Rp450.000',
+      sign: '-',
+    });
+    expect(matchesFilter(annualTx, annualView, { q: '', type: 'out', walletId: null })).toBe(true);
+    expect(matchesFilter(annualTx, annualView, { q: '', type: 'move', walletId: null })).toBe(false);
+  });
 });
 
 describe('matchesFilter', () => {

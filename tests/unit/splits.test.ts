@@ -386,6 +386,13 @@ describe('categoryPart and spentByCategory', () => {
         amount: '8000000',
         category_id: 'dapur',
       }),
+      makeTx('t-annual', {
+        kind: 'expense',
+        occurred_on: '2026-12-04',
+        amount: '450000',
+        category_id: 'dapur',
+        goal_id: 'g-stnk',
+      }),
     ];
 
     const spent = spentByCategory(txs, period);
@@ -393,6 +400,7 @@ describe('categoryPart and spentByCategory', () => {
     expect(spent.get('anak')).toBe(85000n);
     expect(spent.get('lain')).toBe(35000n);
     expect(spent.has('jajan')).toBe(false);
+    expect(categoryPart(txs[txs.length - 1], 'dapur')).toBe(0n);
   });
 });
 

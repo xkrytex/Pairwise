@@ -151,6 +151,14 @@ export function describeTx(tx: TransactionRow, ctx: TxContext): TxView {
 
   switch (tx.kind) {
     case 'expense': {
+      if (tx.goal_id !== null) {
+        return {
+          title: note || 'Biaya tahunan',
+          meta: joinMeta(['Biaya tahunan', `dari ${fromWallet}`, who, tagsLabel]),
+          amount: formatRupiah(amt),
+          sign: '-',
+        };
+      }
       const catLabel =
         tx.rule_id !== null
           ? 'Tagihan'

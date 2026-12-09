@@ -148,7 +148,11 @@ export function splitReading(
 }
 
 export function categoryPart(tx: TransactionRow, categoryId: string): bigint {
-  if (tx.deleted_at !== null || tx.kind !== 'expense') {
+  if (
+    tx.deleted_at !== null ||
+    tx.kind !== 'expense' ||
+    tx.goal_id !== null
+  ) {
     return 0n;
   }
   if (tx.splits !== null && tx.splits.length > 0) {
@@ -170,8 +174,13 @@ export function spentByCategory(
   const totals = new Map<string, bigint>();
 
   for (const tx of txs) {
-    // Recurring bill payments are budgeted separately from variable category plans.
-    if (tx.kind !== 'expense' || tx.rule_id !== null || !inPeriod(tx, p)) {
+    // Recurring bill and annual cost payments are budgeted separately from variable category plans.
+    if (
+      tx.kind !== 'expense' ||
+      tx.rule_id !== null ||
+      tx.goal_id !== null ||
+      !inPeriod(tx, p)
+    ) {
       continue;
     }
 

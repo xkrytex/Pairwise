@@ -157,7 +157,7 @@ export function saveTarget(
 
   let goalsSum = 0n;
   for (const goal of goals) {
-    if (goal.deleted_at === null) {
+    if (goal.deleted_at === null && goal.kind !== 'annual') {
       goalsSum += toAmount(goal.monthly_contribution);
     }
   }

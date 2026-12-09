@@ -349,12 +349,18 @@ describe('incomeTotal, saveTarget, and reserve', () => {
 
   it('saveTarget uses max of rounded percentage and active goals monthly contributions', () => {
     const activeGoal = makeGoal('g1', { monthly_contribution: '2000000' });
+    const annualGoal = makeGoal('g-annual', {
+      kind: 'annual',
+      monthly_contribution: '5000000',
+    });
     const deletedGoal = makeGoal('g2', {
       monthly_contribution: '5000000',
       deleted_at: '2026-12-01T00:00:00.000Z',
     });
 
-    expect(saveTarget(8000000n, 20, [activeGoal, deletedGoal])).toBe(2000000n);
+    expect(saveTarget(8000000n, 20, [activeGoal, annualGoal, deletedGoal])).toBe(
+      2000000n,
+    );
     expect(saveTarget(8000000n, 20, [])).toBe(1600000n);
     expect(saveTarget(105n, 10, [])).toBe(11n);
     expect(saveTarget(104n, 10, [])).toBe(10n);

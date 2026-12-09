@@ -26,7 +26,7 @@ export function splitToGoals(
   }
 
   const sorted = goals
-    .filter((goal) => goal.deleted_at === null)
+    .filter((goal) => goal.deleted_at === null && goal.kind !== 'annual')
     .sort(compareGoals);
   if (sorted.length === 0) {
     return [];
@@ -84,21 +84,23 @@ export function goalBalance(
   let balance = toAmount(goal.opening_amount);
 
   for (const tx of txs) {
-    if (
-      tx.deleted_at !== null ||
-      tx.kind !== 'transfer' ||
-      tx.goal_id !== goal.id
-    ) {
+    if (tx.deleted_at !== null || tx.goal_id !== goal.id) {
       continue;
     }
 
-    const fromSavings = savingsWalletIds.has(tx.wallet_id);
-    const toSavings =
-      tx.to_wallet_id !== null && savingsWalletIds.has(tx.to_wallet_id);
+    if (tx.kind === 'transfer') {
+      const fromSavings = savingsWalletIds.has(tx.wallet_id);
+      const toSavings =
+        tx.to_wallet_id !== null && savingsWalletIds.has(tx.to_wallet_id);
 
-    if (toSavings && !fromSavings) {
-      balance += toAmount(tx.amount);
-    } else if (fromSavings && !toSavings) {
+      if (toSavings && !fromSavings) {
+        balance += toAmount(tx.amount);
+      } else if (fromSavings && !toSavings) {
+        balance -= toAmount(tx.amount);
+      }
+    } else if (tx.kind === 'expense' && savingsWalletIds.has(tx.wallet_id)) {
+      // Annual cost payments taken from the savings wallet deduct from the goal fund;
+      // shortfall expenses from a daily wallet carry goal_id too and must not deduct here.
       balance -= toAmount(tx.amount);
     }
   }

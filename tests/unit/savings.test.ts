@@ -175,6 +175,23 @@ describe('splitToGoals', () => {
       { goal: older, amount: 500000n },
     ]);
   });
+
+  it('ignores annual goals even when they have monthly_contribution or lower sort_order', () => {
+    const annual = makeGoal('g-annual', 'Pajak motor', {
+      kind: 'annual',
+      sort_order: 0,
+      monthly_contribution: '100000',
+    });
+    const regular = makeGoal('g-reg', 'Dana darurat', {
+      kind: 'emergency',
+      sort_order: 1,
+      monthly_contribution: '1000000',
+    });
+    expect(splitToGoals(1000000n, [annual, regular])).toEqual([
+      { goal: regular, amount: 1000000n },
+    ]);
+    expect(splitToGoals(500000n, [annual])).toEqual([]);
+  });
 });
 
 describe('goalBalance', () => {
@@ -214,16 +231,57 @@ describe('goalBalance', () => {
         goal_id: 'g1',
         deleted_at: '2026-12-06T00:00:00.000Z',
       }),
-      makeTx('t-exp', {
+      makeTx('t-exp-savings', {
         kind: 'expense',
         wallet_id: 'w-save',
         to_wallet_id: null,
         amount: '100000',
         goal_id: 'g1',
       }),
+      makeTx('t-exp-daily-shortfall', {
+        kind: 'expense',
+        wallet_id: 'w-bca',
+        to_wallet_id: null,
+        amount: '150000',
+        goal_id: 'g1',
+      }),
     ];
 
-    expect(goalBalance(goal, txs, savingsIds)).toBe(21000000n);
+    expect(goalBalance(goal, txs, savingsIds)).toBe(20900000n);
+  });
+
+  it('computes annual goal balance after set-aside transfer and payment from savings wallet', () => {
+    const annual = makeGoal('g-stnk', 'Pajak motor', {
+      kind: 'annual',
+      opening_amount: '150000',
+      target_amount: '450000',
+      deadline: '2027-03',
+    });
+    const savingsIds = new Set(['w-save']);
+    const txs: TransactionRow[] = [
+      makeTx('t-set-aside', {
+        kind: 'transfer',
+        wallet_id: 'w-bca',
+        to_wallet_id: 'w-save',
+        amount: '100000',
+        goal_id: 'g-stnk',
+      }),
+      makeTx('t-pay-fund', {
+        kind: 'expense',
+        wallet_id: 'w-save',
+        to_wallet_id: null,
+        amount: '250000',
+        goal_id: 'g-stnk',
+      }),
+      makeTx('t-pay-shortfall', {
+        kind: 'expense',
+        wallet_id: 'w-bca',
+        to_wallet_id: null,
+        amount: '200000',
+        goal_id: 'g-stnk',
+      }),
+    ];
+    expect(goalBalance(annual, txs, savingsIds)).toBe(0n);
   });
 });
 

@@ -397,6 +397,7 @@ export function App() {
       return (
         <StandaloneFrame title="Penyiapan awal · Pairwise">
           <Setup
+            key={activeHousehold.id}
             household={activeHousehold}
             currentUserId={user.id}
             onCompleted={refreshHousehold}

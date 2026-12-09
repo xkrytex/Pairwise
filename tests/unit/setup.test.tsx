@@ -169,6 +169,39 @@ describe('CreateHousehold', () => {
       expect(onCreated).toHaveBeenCalledWith('hh-created-99');
     });
   });
+
+  test('ignores re-entrant form submits while createHousehold is pending', async () => {
+    let resolveCreate!: (id: string) => void;
+    mocks.createHousehold.mockImplementationOnce(
+      () =>
+        new Promise<string>((res) => {
+          resolveCreate = res;
+        }),
+    );
+
+    const onCreated = vi.fn();
+    renderWithToast(<CreateHousehold onCreated={onCreated} />);
+
+    fireEvent.change(screen.getByLabelText('Nama rumah tangga'), {
+      target: { value: 'Keluarga Budi' },
+    });
+    fireEvent.change(screen.getByLabelText('Namamu'), {
+      target: { value: 'Budi' },
+    });
+
+    const form = screen
+      .getByRole('button', { name: 'Buat rumah tangga' })
+      .closest('form')!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+
+    expect(mocks.createHousehold).toHaveBeenCalledTimes(1);
+
+    resolveCreate('hh-once');
+    await waitFor(() => {
+      expect(onCreated).toHaveBeenCalledWith('hh-once');
+    });
+  });
 });
 
 describe('WaitForAdmin', () => {
@@ -548,5 +581,124 @@ describe('Setup', () => {
 
     expect(await db.categories.count()).toBe(13);
     expect(await db.wallets.count()).toBe(2);
+  });
+
+  test('soft-deletes holding and cleared draft wallets on retry after switching irregular to fixed', async () => {
+    const user = userEvent.setup();
+    const household = makeHousehold();
+    const onCompleted = vi.fn();
+
+    renderWithToast(
+      <Setup
+        household={household}
+        currentUserId="admin-1"
+        onCompleted={onCompleted}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Tidak tentu' }));
+    await user.clear(screen.getByLabelText('Periode mulai setiap tanggal'));
+    await user.type(screen.getByLabelText('Periode mulai setiap tanggal'), '1');
+    await user.type(
+      screen.getByLabelText('Penghasilan terkecil sebulan, 6 bulan terakhir'),
+      '4jt',
+    );
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    mocks.updateHouseholdSetup.mockRejectedValueOnce(
+      new TypeError('Failed to fetch'),
+    );
+    await user.click(
+      screen.getByRole('button', { name: 'Mulai pakai Pairwise' }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Penyiapan awal butuh internet sekali. Sambungkan HP lalu tekan lagi.',
+      );
+    });
+
+    const walletsAfterFail = await db.wallets.toArray();
+    expect(
+      walletsAfterFail.filter(
+        (w) => w.kind === 'holding' && w.deleted_at === null,
+      ),
+    ).toHaveLength(1);
+    expect(
+      walletsAfterFail.filter((w) => w.deleted_at === null),
+    ).toHaveLength(3);
+
+    // Go back to Step 2 and clear the second draft wallet ("Tunai"), then back to Step 1 and switch to fixed.
+    await user.click(screen.getByRole('button', { name: 'Kembali' }));
+    await user.clear(screen.getByLabelText('Nama dompet 2'));
+
+    await user.click(screen.getByRole('button', { name: 'Kembali' }));
+    await user.click(screen.getByRole('button', { name: 'Gaji tetap' }));
+    const salaryInput = screen.getByLabelText('Gaji per bulan');
+    await user.clear(salaryInput);
+    await user.type(salaryInput, '8jt');
+
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    mocks.updateHouseholdSetup.mockResolvedValueOnce(undefined);
+    await user.click(
+      screen.getByRole('button', { name: 'Mulai pakai Pairwise' }),
+    );
+
+    await waitFor(() => {
+      expect(onCompleted).toHaveBeenCalledTimes(1);
+    });
+
+    const finalWallets = await db.wallets.toArray();
+    const holding = finalWallets.find((w) => w.kind === 'holding');
+    const tunai = finalWallets.find((w) => w.name === 'Tunai');
+    const primary = finalWallets.find((w) => w.name === 'Rekening utama');
+
+    expect(holding?.deleted_at).not.toBeNull();
+    expect(tunai?.deleted_at).not.toBeNull();
+    expect(primary?.deleted_at).toBeNull();
+
+    expect(mocks.rpc).toHaveBeenLastCalledWith('set_member_income', {
+      p_household_id: household.id,
+      p_user_id: 'admin-1',
+      p_income_kind: 'fixed',
+      p_monthly_allowance: null,
+    });
+  });
+
+  test('disables Step 2 submit while wallets load and handles Dexie read failure cleanly', async () => {
+    const user = userEvent.setup();
+    let rejectLoad!: (err: unknown) => void;
+    const pendingLoad = new Promise<never>((_res, rej) => {
+      rejectLoad = rej;
+    });
+
+    const spy = vi.spyOn(db.wallets, 'filter').mockReturnValue({
+      toArray: () => pendingLoad,
+    } as unknown as ReturnType<typeof db.wallets.filter>);
+
+    renderWithToast(<Setup household={makeHousehold()} />);
+
+    await user.type(screen.getByLabelText('Gaji per bulan'), '8jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    expect(screen.getByText('Memuat dompet...')).toBeTruthy();
+    const nextBtn = screen.getByRole('button', {
+      name: 'Lanjut',
+    }) as HTMLButtonElement;
+    expect(nextBtn.disabled).toBe(true);
+
+    rejectLoad(new Error('IndexedDB broken'));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Memuat dompet...')).toBeNull();
+      const alertText = screen.getByRole('alert').textContent ?? '';
+      expect(alertText.length).toBeGreaterThan(0);
+      expect(alertText).not.toContain('IndexedDB broken');
+    });
+
+    spy.mockRestore();
   });
 });

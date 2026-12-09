@@ -31,9 +31,13 @@ export function CreateHousehold({ onCreated }: CreateHouseholdProps) {
   const [submitting, setSubmitting] = useState(false);
   const householdRef = useRef<HTMLInputElement | null>(null);
   const displayRef = useRef<HTMLInputElement | null>(null);
+  const submittingRef = useRef(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting || submittingRef.current) {
+      return;
+    }
     setError('');
 
     const trimmedHousehold = householdName.trim();
@@ -65,6 +69,7 @@ export function CreateHousehold({ onCreated }: CreateHouseholdProps) {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const householdId = await createHousehold(
@@ -75,6 +80,7 @@ export function CreateHousehold({ onCreated }: CreateHouseholdProps) {
     } catch (err) {
       setError(toPlainCreateError(err));
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }

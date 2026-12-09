@@ -10,7 +10,7 @@ import {
 } from '../household/household';
 import { formatRupiah, parseRupiah } from '../lib/money';
 import { getSupabase } from '../lib/supabase';
-import { writeLocal } from '../sync/local-write';
+import { softDelete, writeLocal } from '../sync/local-write';
 import { toAmount, type WalletKind, type WalletRow } from '../sync/tables';
 import { extractErrorMessage, isNetworkError } from '../sync/transport';
 import {
@@ -131,11 +131,13 @@ export function Setup({
 
   const [existingWallets, setExistingWallets] = useState<WalletRow[]>([]);
   const [walletsLoaded, setWalletsLoaded] = useState(false);
+  const [walletsLoadError, setWalletsLoadError] = useState(false);
   const [newWallets, setNewWallets] = useState<WalletDraft[] | null>(null);
 
   const [savePct, setSavePct] = useState(DEFAULT_SAVE_PCT);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const stepTitleRef = useRef<HTMLHeadingElement | null>(null);
   const prevStepRef = useRef(0);
@@ -171,6 +173,17 @@ export function Setup({
             ? [makeWalletDraft()]
             : [makeWalletDraft('Rekening utama'), makeWalletDraft('Tunai')];
         });
+      })
+      .catch(() => {
+        if (!active) {
+          return;
+        }
+        setExistingWallets([]);
+        setWalletsLoaded(true);
+        setWalletsLoadError(true);
+        setError(
+          'Gagal memuat dompet dari penyimpanan perangkat. Muat ulang lalu coba lagi.',
+        );
       });
     return () => {
       active = false;
@@ -314,6 +327,10 @@ export function Setup({
   }
 
   async function finishSetup() {
+    if (submitting || submittingRef.current) {
+      return;
+    }
+
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setError(OFFLINE_FINISH_ERROR);
       return;
@@ -327,6 +344,7 @@ export function Setup({
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
     setError('');
 
@@ -353,14 +371,22 @@ export function Setup({
 
       for (const draft of activeNewWallets) {
         const name = draft.name.trim();
+        const existingId = writtenWalletIdsRef.current.get(draft.key);
+
         if (!name) {
+          if (existingId) {
+            if (currentWallets.some((w) => w.id === existingId)) {
+              await softDelete(db, 'wallets', existingId);
+              walletWrites += 1;
+            }
+            writtenWalletIdsRef.current.delete(draft.key);
+          }
           continue;
         }
         const openingBalance = (
           draft.bal.trim().length > 0 ? (parseRupiah(draft.bal) ?? 0n) : 0n
         ).toString();
         const kind = inferWalletKind(name);
-        const existingId = writtenWalletIdsRef.current.get(draft.key);
 
         if (existingId) {
           const prevRow = currentWallets.find((w) => w.id === existingId);
@@ -431,6 +457,12 @@ export function Setup({
           });
           walletWrites += 1;
         }
+      } else if (holdingWalletIdRef.current !== null) {
+        if (currentWallets.some((w) => w.id === holdingWalletIdRef.current)) {
+          await softDelete(db, 'wallets', holdingWalletIdRef.current);
+          walletWrites += 1;
+        }
+        holdingWalletIdRef.current = null;
       }
 
       if (walletWrites > 0) {
@@ -476,12 +508,19 @@ export function Setup({
         setError('Penyiapan awal gagal disimpan. Coba lagi beberapa saat lagi.');
       }
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting || submittingRef.current) {
+      return;
+    }
+    if (step === 1 && (!walletsLoaded || walletsLoadError)) {
+      return;
+    }
     setError('');
 
     if (!validateStep(step)) {
@@ -489,7 +528,13 @@ export function Setup({
     }
 
     if (step < SETUP_STEPS.length - 1) {
-      setStep((prev) => prev + 1);
+      const nextStep = step + 1;
+      setStep(nextStep);
+      if (nextStep === 1 && walletsLoadError) {
+        setError(
+          'Gagal memuat dompet dari penyimpanan perangkat. Muat ulang lalu coba lagi.',
+        );
+      }
       return;
     }
 
@@ -760,7 +805,11 @@ export function Setup({
                 Kembali
               </button>
             ) : null}
-            <button type="submit" className="primary" disabled={submitting}>
+            <button
+              type="submit"
+              className="primary"
+              disabled={submitting || (step === 1 && (!walletsLoaded || walletsLoadError))}
+            >
               {step === SETUP_STEPS.length - 1 ? 'Mulai pakai Pairwise' : 'Lanjut'}
             </button>
           </div>

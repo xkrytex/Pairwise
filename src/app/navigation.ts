@@ -10,7 +10,7 @@ import {
 } from 'react';
 
 export type Tab = 'home' | 'plan' | 'save' | 'report';
-export type StackScreen = 'history' | 'wallets' | 'settings' | 'close';
+export type StackScreen = 'history' | 'wallets' | 'settings' | 'close' | 'payoff';
 export type NavState = { tab: Tab; stack: StackScreen[] };
 export type NavParams = Record<string, string>;
 
@@ -73,6 +73,7 @@ const STACK_TITLES: Record<StackScreen, string> = {
   wallets: 'Dompet',
   settings: 'Atur',
   close: 'Tutup bulan',
+  payoff: 'Rencana pelunasan',
 };
 
 function isTab(value: unknown): value is Tab {
@@ -89,7 +90,8 @@ function isStackScreen(value: unknown): value is StackScreen {
     value === 'history' ||
     value === 'wallets' ||
     value === 'settings' ||
-    value === 'close'
+    value === 'close' ||
+    value === 'payoff'
   );
 }
 

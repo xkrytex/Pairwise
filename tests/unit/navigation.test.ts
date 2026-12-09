@@ -108,6 +108,7 @@ describe('useNavigation', () => {
       wallets: 'Dompet · Pairwise',
       settings: 'Atur · Pairwise',
       close: 'Tutup bulan · Pairwise',
+      payoff: 'Rencana pelunasan · Pairwise',
     };
 
     function ScreenHarness() {

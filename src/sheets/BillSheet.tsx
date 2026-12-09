@@ -5,8 +5,10 @@ import type { AppDatabase } from '../db/database';
 import type { Household } from '../household/household';
 import { todayIn, type LocalDate } from '../lib/dates';
 import { isDailyWallet, sortWallets } from '../lib/ledger';
+import { installmentMonthly, loanReading } from '../lib/loans';
 import { formatRupiah, parseRupiah } from '../lib/money';
 import { billDueDate, resolvePeriod } from '../lib/period';
+import { incomeTotal } from '../lib/plan';
 import { deleteRule, saveRule } from '../plan/store';
 import { toAmount, type RecurringRuleRow, type WalletRow } from '../sync/tables';
 import {
@@ -160,6 +162,15 @@ export function BillSheet({
       ? String(editRule.remaining_count)
       : '',
   );
+  const [principalInput, setPrincipalInput] = useState(() =>
+    editRule?.loan_principal ? formatEditableAmount(editRule.loan_principal) : '',
+  );
+  const [totalCountInput, setTotalCountInput] = useState(() =>
+    editRule?.loan_total_count !== null &&
+    editRule?.loan_total_count !== undefined
+      ? String(editRule.loan_total_count)
+      : '',
+  );
   const [pickedWalletId, setPickedWalletId] = useState<string | null>(
     () => editRule?.wallet_id ?? null,
   );
@@ -172,6 +183,8 @@ export function BillSheet({
   const amountRef = useRef<HTMLInputElement | null>(null);
   const domRef = useRef<HTMLInputElement | null>(null);
   const leftRef = useRef<HTMLInputElement | null>(null);
+  const principalRef = useRef<HTMLInputElement | null>(null);
+  const totalCountRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -192,6 +205,38 @@ export function BillSheet({
       return { status: 'error' };
     }
   }, [activeDb, household.id]);
+
+  const activeRules = useLiveQuery(async () => {
+    try {
+      return await activeDb.recurring_rules
+        .where('household_id')
+        .equals(household.id)
+        .filter((r) => r.deleted_at === null)
+        .toArray();
+    } catch {
+      return [];
+    }
+  }, [activeDb, household.id]);
+
+  const editRuleId = editRule?.id ?? null;
+  const otherInstallmentMonthly = activeRules
+    ? installmentMonthly(
+        editRuleId
+          ? activeRules.filter((r) => r.id !== editRuleId)
+          : activeRules,
+      )
+    : 0n;
+
+  const householdIncome = incomeTotal(household.members);
+
+  const loanReadings = loanReading({
+    amount: parseRupiah(amountInput),
+    principal: parseRupiah(principalInput),
+    totalCount: parseStrictInt(totalCountInput),
+    otherMonthly: otherInstallmentMonthly,
+    income: householdIncome,
+    installment: repeat === 'n',
+  });
 
   const dailyWallets = useMemo(
     () =>
@@ -250,12 +295,56 @@ export function BillSheet({
     }
 
     let parsedLeft: number | null = null;
+    let parsedPrincipal: bigint | null = null;
+    let parsedTotalCount: number | null = null;
     if (repeat === 'n') {
       parsedLeft = parseStrictInt(leftInput);
       if (parsedLeft === null || parsedLeft < 1) {
         setError('Tulis sisa berapa kali, minimal 1.');
         leftRef.current?.focus();
         return;
+      }
+
+      const prinTrimmed = principalInput.trim();
+      const totTrimmed = totalCountInput.trim();
+      const candidatePrin = prinTrimmed ? parseRupiah(prinTrimmed) : null;
+      const candidateTot = totTrimmed ? parseStrictInt(totTrimmed) : null;
+
+      if (totTrimmed.length > 0 && (candidateTot === null || candidateTot < parsedLeft)) {
+        setError(
+          `Jumlah kali seluruhnya tidak boleh lebih kecil dari sisa ${parsedLeft} kali.`,
+        );
+        totalCountRef.current?.focus();
+        return;
+      }
+
+      if (totTrimmed.length > 0 && candidateTot !== null && candidateTot > 600) {
+        setError('Jumlah kali seluruhnya maksimal 600.');
+        totalCountRef.current?.focus();
+        return;
+      }
+
+      const hasPrin = candidatePrin !== null && candidatePrin > 0n;
+      const hasTot = totTrimmed.length > 0;
+      if (hasPrin !== hasTot) {
+        setError(
+          'Isi pinjaman awal dan jumlah kali seluruhnya, atau kosongkan keduanya.',
+        );
+        (hasPrin ? totalCountRef.current : principalRef.current)?.focus();
+        return;
+      }
+
+      if (hasPrin && candidateTot !== null) {
+        const totalPaid = parsedAmount * BigInt(candidateTot);
+        if (totalPaid < candidatePrin) {
+          setError(
+            `Pinjaman awal lebih besar dari total cicilan ${formatRupiah(totalPaid)}. Periksa lagi angkanya.`,
+          );
+          principalRef.current?.focus();
+          return;
+        }
+        parsedPrincipal = candidatePrin;
+        parsedTotalCount = candidateTot;
       }
     }
 
@@ -300,6 +389,8 @@ export function BillSheet({
         walletId: resolvedWalletId,
         isSubscription: group === 'sub',
         remainingCount: parsedLeft,
+        loanPrincipal: parsedPrincipal,
+        loanTotalCount: parsedTotalCount,
       });
 
       const [freshRules, freshCloses] = await Promise.all([
@@ -473,25 +564,78 @@ export function BillSheet({
         </div>
 
         {repeat === 'n' ? (
-          <div className="field" id="bleftBox">
-            <label htmlFor="bleft">Sisa berapa kali</label>
-            <input
-              ref={leftRef}
-              id="bleft"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="Misalnya: 5"
-              value={leftInput}
-              onChange={(event) => {
-                setLeftInput(event.target.value);
-                if (error) setError('');
-              }}
-              aria-describedby="bleftH"
-            />
-            <p className="hint" id="bleftH">
-              Untuk cicilan. Setelah lunas, tagihan hilang sendiri.
-            </p>
-          </div>
+          <>
+            <div className="field" id="bleftBox">
+              <label htmlFor="bleft">Sisa berapa kali</label>
+              <input
+                ref={leftRef}
+                id="bleft"
+                inputMode="numeric"
+                autoComplete="off"
+                placeholder="Misalnya: 5"
+                value={leftInput}
+                onChange={(event) => {
+                  setLeftInput(event.target.value);
+                  if (error) setError('');
+                }}
+                aria-describedby="bleftH"
+              />
+              <p className="hint" id="bleftH">
+                Untuk cicilan. Setelah lunas, tagihan hilang sendiri.
+              </p>
+            </div>
+
+            <div id="loanBox">
+              <div className="field">
+                <label htmlFor="lprin">Pinjaman awal, boleh kosong</label>
+                <input
+                  ref={principalRef}
+                  id="lprin"
+                  className="num"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="16jt"
+                  value={principalInput}
+                  onChange={(event) => {
+                    setPrincipalInput(event.target.value);
+                    if (error) setError('');
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="ltot">
+                  Jumlah kali seluruhnya, boleh kosong
+                </label>
+                <input
+                  ref={totalCountRef}
+                  id="ltot"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="24"
+                  value={totalCountInput}
+                  onChange={(event) => {
+                    setTotalCountInput(event.target.value);
+                    if (error) setError('');
+                  }}
+                  aria-describedby="ltotH"
+                />
+                <p className="hint" id="ltotH">
+                  Dua isian ini untuk menghitung bunga dan rencana pelunasan.
+                </p>
+              </div>
+              <p className="read num" id="loanR" aria-live="polite">
+                {loanReadings.map((item, idx) => (
+                  <span
+                    key={item.text}
+                    className={item.warn ? 'warn' : undefined}
+                  >
+                    {idx > 0 ? ' ' : ''}
+                    {item.text}
+                  </span>
+                ))}
+              </p>
+            </div>
+          </>
         ) : null}
 
         {dailyWallets.length > 0 ? (

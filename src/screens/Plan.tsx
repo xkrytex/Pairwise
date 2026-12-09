@@ -10,13 +10,17 @@ import {
   type HouseholdSupabaseClient,
 } from '../household/household';
 import { formatDateShort, todayIn, type LocalDate } from '../lib/dates';
+import { loanInfo, ratioLevel } from '../lib/loans';
 import { formatRupiah } from '../lib/money';
+import { monthLabel } from '../lib/months';
 import { getSupabase } from '../lib/supabase';
 import {
   usePlanData,
+  type PlanAnnualItem,
   type PlanCategoryItem,
   type PlanRuleItem,
 } from '../plan/usePlan';
+import { AnnualSheet } from '../sheets/AnnualSheet';
 import { BillSheet } from '../sheets/BillSheet';
 import { CategorySheet } from '../sheets/CategorySheet';
 import { IncomeSheet } from '../sheets/IncomeSheet';
@@ -127,6 +131,23 @@ export function Plan({
     );
   }
 
+  function openAnnualSheet(
+    annualItem: PlanAnnualItem | undefined,
+    opener: HTMLElement,
+  ) {
+    openSheet(
+      <AnnualSheet
+        mode={annualItem ? { edit: annualItem.goal } : 'new'}
+        household={household}
+        initialBalance={annualItem?.balance}
+        db={activeDb}
+        today={currentToday}
+        onClose={closeSheet}
+      />,
+      opener,
+    );
+  }
+
   async function handleLeftoverChange(nextValue: 'save' | 'keep') {
     if (!isAdmin || savingLeftoverRef.current || nextValue === leftoverAction) {
       return;
@@ -193,9 +214,11 @@ export function Plan({
 
   const inc = planData.income;
   const sv = planData.save;
-  const bt = planData.billTotal;
+  // Keep hero split bar aligned with planTotal so Tabungan + Tagihan/tahunan + Belanja + Cadangan === Uang masuk.
+  const bt = planData.planTotal - planData.budgetTotal;
   const day = planData.budgetTotal;
   const res = planData.reserve;
+  const savingsWalletName = planData.savingsWallet?.name ?? 'Tabungan';
 
   const absRes = res >= 0n ? res : -res;
   const parts: ReadonlyArray<readonly [string, bigint]> = [
@@ -235,7 +258,9 @@ export function Plan({
                 rightMeta={item.paid ? 'sudah dibayar' : 'belum dibayar'}
                 meta={`Tanggal ${item.row.day_of_month}, ${
                   item.row.remaining_count !== null
-                    ? `sisa ${item.row.remaining_count} kali`
+                    ? `sisa ${item.row.remaining_count} kali, lunas ${monthLabel(
+                        loanInfo(item.row, item.paid, currentToday).lastMonth,
+                      )}`
                     : 'setiap bulan'
                 }`}
                 restoreKey={`rule-${item.row.id}`}
@@ -273,7 +298,7 @@ export function Plan({
         <div
           className="split"
           role="img"
-          aria-label={`Uang masuk ${formatRupiah(inc)}: tabungan ${formatRupiah(sv)}, tagihan ${formatRupiah(bt)}, belanja harian ${formatRupiah(day)}, ${res >= 0n ? `cadangan ${formatRupiah(res)}` : `kurang ${formatRupiah(-res)}`}.`}
+          aria-label={`Uang masuk ${formatRupiah(inc)}: tabungan ${formatRupiah(sv)}, tagihan dan biaya tahunan ${formatRupiah(bt)}, belanja harian ${formatRupiah(day)}, ${res >= 0n ? `cadangan ${formatRupiah(res)}` : `kurang ${formatRupiah(-res)}`}.`}
         >
           {parts.map(([cls, amount]) => (
             <i
@@ -291,7 +316,7 @@ export function Plan({
           </li>
           <li>
             <i className="sw c-bill" aria-hidden="true" />
-            <span>Tagihan</span>
+            <span>Tagihan dan biaya tahunan</span>
             <b>{formatRupiah(bt)}</b>
           </li>
           <li>
@@ -316,6 +341,59 @@ export function Plan({
       </Hero>
 
       <div className="pad">
+        {planData.installments.length > 0
+          ? (() => {
+              const pct = planData.installmentRatio;
+              const lvl = ratioLevel(pct);
+              if (lvl === 'over') {
+                return (
+                  <Notice
+                    tone="red"
+                    title={`Cicilan memakai ${pct}% uang masuk`}
+                    actions={
+                      <button
+                        type="button"
+                        className="primary"
+                        onClick={() => push('payoff')}
+                      >
+                        Rencana pelunasan
+                      </button>
+                    }
+                  >
+                    Batas aman 40%. Jangan ambil cicilan baru dulu. Lihat cara
+                    tercepat menguranginya di Rencana pelunasan.
+                  </Notice>
+                );
+              }
+              if (lvl === 'warn') {
+                return (
+                  <Notice
+                    title={`Cicilan memakai ${pct}% uang masuk`}
+                    actions={
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={() => push('payoff')}
+                      >
+                        Rencana pelunasan
+                      </button>
+                    }
+                  >
+                    Batas yang disarankan 30%. Hindari cicilan baru sampai di
+                    bawah 30%.
+                  </Notice>
+                );
+              }
+              return (
+                <div className="section">
+                  <p className="plain meta num">
+                    {`Cicilan ${formatRupiah(planData.installmentMonthly)} per bulan, ${pct}% dari uang masuk. Batas yang disarankan 30%.`}
+                  </p>
+                </div>
+              );
+            })()
+          : null}
+
         {res < 0n ? (
           <Notice tone="red" title="Rencana melebihi uang masuk">
             {`Kurang ${formatRupiah(-res)}. Kurangi rencana belanja harian sampai angka ini habis.`}
@@ -386,6 +464,58 @@ export function Plan({
           true,
           'Tambah langganan',
         )}
+
+        <div className="section">
+          <h2>Biaya tahunan</h2>
+          <Card>
+            {planData.annual.length > 0 ? (
+              planData.annual.map((item) => {
+                const target = toAmount(item.goal.target_amount ?? '0');
+                const deadlineLabel = item.goal.deadline
+                  ? monthLabel(item.goal.deadline)
+                  : '';
+                const meta =
+                  item.balance >= target
+                    ? `${deadlineLabel}, sudah terkumpul semua.`
+                    : `${deadlineLabel}, ${
+                        item.balance > 0n
+                          ? `terkumpul ${formatRupiah(item.balance)}`
+                          : 'belum terkumpul'
+                      }. Disisihkan ${formatRupiah(item.monthly)} per bulan.`;
+                return (
+                  <Row
+                    key={item.goal.id}
+                    title={item.goal.name}
+                    right={formatRupiah(target)}
+                    meta={meta}
+                    restoreKey={`annual-${item.goal.id}`}
+                    onClick={(event) =>
+                      openAnnualSheet(item, event.currentTarget)
+                    }
+                  />
+                );
+              })
+            ) : (
+              <p className="empty">
+                Belum ada. Contoh: pajak kendaraan, PBB, daftar ulang sekolah.
+              </p>
+            )}
+          </Card>
+          <p className="plain meta" style={{ marginTop: '.5rem' }}>
+            {`Disisihkan ke ${savingsWalletName} setiap gaji masuk, supaya tidak mendadak di bulan jatuh temponya.`}
+          </p>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="secondary"
+              onClick={(event) =>
+                openAnnualSheet(undefined, event.currentTarget)
+              }
+            >
+              Tambah biaya tahunan
+            </button>
+          </div>
+        </div>
 
         <div className="section">
           <h2>Belanja harian per kategori</h2>

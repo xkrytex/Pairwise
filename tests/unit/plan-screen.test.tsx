@@ -8,7 +8,7 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { NavigationProvider } from '../../src/app/navigation';
+import { NavigationProvider, useNavigation } from '../../src/app/navigation';
 import { createDatabase, type AppDatabase } from '../../src/db/database';
 import type { Household } from '../../src/household/household';
 import { periodFor } from '../../src/lib/period';
@@ -333,7 +333,7 @@ describe('Plan screen and sheets', () => {
     });
 
     const splitBar = screen.getByRole('img', {
-      name: 'Uang masuk Rp9.500.000: tabungan Rp1.900.000, tagihan Rp1.549.000, belanja harian Rp3.330.000, cadangan Rp2.721.000.',
+      name: 'Uang masuk Rp9.500.000: tabungan Rp1.900.000, tagihan dan biaya tahunan Rp1.549.000, belanja harian Rp3.330.000, cadangan Rp2.721.000.',
     });
     expect(splitBar.classList.contains('split')).toBe(true);
 
@@ -341,7 +341,7 @@ describe('Plan screen and sheets', () => {
     expect(hkeys).not.toBeNull();
     expect(within(hkeys).getByText('Tabungan')).toBeTruthy();
     expect(within(hkeys).getByText('Rp1.900.000')).toBeTruthy();
-    expect(within(hkeys).getByText('Tagihan')).toBeTruthy();
+    expect(within(hkeys).getByText('Tagihan dan biaya tahunan')).toBeTruthy();
     expect(within(hkeys).getByText('Rp1.549.000')).toBeTruthy();
     expect(within(hkeys).getByText('Belanja harian')).toBeTruthy();
     expect(within(hkeys).getByText('Rp3.330.000')).toBeTruthy();
@@ -1076,5 +1076,192 @@ describe('Plan screen and sheets', () => {
       .toArray();
     expect(updatedBudgets).toHaveLength(1);
     expect(updatedBudgets[0].amount).toBe('600000');
+  });
+
+  test('shows installment ratio sentence, lunas month, >40% red notice opening payoff, and annual costs card', async () => {
+    await seedSamplePlanData(db);
+    // Add Cicilan motor (850k, 14 left, 16M / 24) and Cicilan HP (450k, 5 left, 4.5M / 12)
+    await writeLocal(db, 'recurring_rules', {
+      id: 'rule-motor',
+      household_id: HOUSEHOLD_ID,
+      name: 'Cicilan motor',
+      amount: '850000',
+      day_of_month: 18,
+      wallet_id: 'w-bca',
+      category_id: null,
+      is_subscription: false,
+      remaining_count: 14,
+      loan_principal: '16000000',
+      loan_total_count: 24,
+      sort_order: 10,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await db.recurring_rules.update('r-hp', {
+      loan_principal: '4500000',
+      loan_total_count: 12,
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-stnk',
+      household_id: HOUSEHOLD_ID,
+      name: 'Pajak motor',
+      kind: 'annual',
+      target_amount: '450000',
+      target_months: null,
+      deadline: '2027-03',
+      monthly_contribution: '0',
+      opening_amount: '150000',
+      sort_order: 5,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+
+    function NavProbe() {
+      const { state } = useNavigation();
+      return <output data-testid="nav-top">{state.stack[state.stack.length - 1] ?? state.tab}</output>;
+    }
+
+    render(
+      <NavigationProvider initialTab="plan">
+        <ToastProvider position="above-nav">
+          <SheetProvider>
+            <NavProbe />
+            <Plan
+              household={makeHousehold()}
+              currentUserId={ADMIN_ID}
+              db={db}
+              today={TODAY}
+            />
+          </SheetProvider>
+        </ToastProvider>
+      </NavigationProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Cicilan Rp1.300.000 per bulan, 14% dari uang masuk. Batas yang disarankan 30%.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getByText('Tanggal 18, sisa 14 kali, lunas Jan 2028'),
+    ).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Biaya tahunan' })).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Mar 2027, terkumpul Rp150.000. Disisihkan Rp100.000 per bulan.',
+      ),
+    ).toBeTruthy();
+
+    // Add a Rp2.650.000 installment (30 left) -> 3.950.000 / 9.500.000 = 42% -> red notice + payoff button
+    await writeLocal(db, 'recurring_rules', {
+      id: 'rule-bank',
+      household_id: HOUSEHOLD_ID,
+      name: 'Pinjaman bank',
+      amount: '2650000',
+      day_of_month: 22,
+      wallet_id: 'w-bca',
+      category_id: null,
+      is_subscription: false,
+      remaining_count: 30,
+      loan_principal: null,
+      loan_total_count: null,
+      sort_order: 12,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Cicilan memakai 42% uang masuk')).toBeTruthy();
+    });
+    const payoffBtn = screen.getByRole('button', { name: 'Rencana pelunasan' });
+    fireEvent.click(payoffBtn);
+    expect(screen.getByTestId('nav-top').textContent).toBe('payoff');
+  });
+
+  test('BillSheet displays live loan reading, validates 3 loan errors with focus, and clears loan on monthly switch', async () => {
+    await seedSamplePlanData(db);
+    const motor = await writeLocal(db, 'recurring_rules', {
+      id: 'rule-motor',
+      household_id: HOUSEHOLD_ID,
+      name: 'Cicilan motor',
+      amount: '850000',
+      day_of_month: 18,
+      wallet_id: 'w-bca',
+      category_id: null,
+      is_subscription: false,
+      remaining_count: 14,
+      loan_principal: '16000000',
+      loan_total_count: 24,
+      sort_order: 10,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    const onClose = vi.fn();
+
+    render(
+      <ToastProvider position="above-nav">
+        <SheetProvider>
+          <BillSheet
+            mode={{ edit: motor }}
+            household={makeHousehold()}
+            db={db}
+            today={TODAY}
+            onClose={onClose}
+          />
+        </SheetProvider>
+      </ToastProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          /Total dibayar Rp20\.400\.000 untuk pinjaman Rp16\.000\.000\. Bunga dan biaya Rp4\.400\.000, sekitar 28% dari pinjaman\./,
+        ),
+      ).toBeTruthy();
+    });
+
+    const prinInput = screen.getByLabelText('Pinjaman awal, boleh kosong');
+    const totInput = screen.getByLabelText(
+      'Jumlah kali seluruhnya, boleh kosong',
+    );
+
+    // 1. total < remaining
+    fireEvent.change(totInput, { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Jumlah kali seluruhnya tidak boleh lebih kecil dari sisa 14 kali.',
+    );
+    expect(document.activeElement).toBe(totInput);
+
+    // 2. one filled, one empty
+    fireEvent.change(totInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Isi pinjaman awal dan jumlah kali seluruhnya, atau kosongkan keduanya.',
+    );
+    expect(document.activeElement).toBe(totInput);
+
+    // 3. principal > amount * total
+    fireEvent.change(totInput, { target: { value: '20' } });
+    fireEvent.change(prinInput, { target: { value: '20jt' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Pinjaman awal lebih besar dari total cicilan Rp17.000.000. Periksa lagi angkanya.',
+    );
+    expect(document.activeElement).toBe(prinInput);
+
+    // Switch to Setiap bulan -> clears remaining_count, loan_principal, loan_total_count
+    fireEvent.click(screen.getByRole('button', { name: 'Setiap bulan' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }));
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    const updated = (await db.recurring_rules.get(motor.id))!;
+    expect(updated.remaining_count).toBeNull();
+    expect(updated.loan_principal).toBeNull();
+    expect(updated.loan_total_count).toBeNull();
   });
 });

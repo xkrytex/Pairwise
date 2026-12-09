@@ -7,12 +7,13 @@ import type { Period } from '../lib/period';
 import { splitToGoals } from '../lib/savings';
 import { remapCategory } from '../lib/splits';
 import { softDelete, writeLocal } from '../sync/local-write';
-import type {
-  BudgetRow,
-  GoalRow,
-  RecurringRuleRow,
-  TransactionRow,
-  WalletRow,
+import {
+  toAmount,
+  type BudgetRow,
+  type GoalRow,
+  type RecurringRuleRow,
+  type TransactionRow,
+  type WalletRow,
 } from '../sync/tables';
 
 export type SaveRuleInput = {
@@ -23,6 +24,8 @@ export type SaveRuleInput = {
   walletId: string | null;
   isSubscription: boolean;
   remainingCount: number | null;
+  loanPrincipal?: bigint | null;
+  loanTotalCount?: number | null;
   categoryId?: string | null;
   sortOrder?: number;
 };
@@ -161,6 +164,50 @@ export async function saveRule(
         ? await db.recurring_rules.get(input.id)
         : undefined;
 
+      const loanPrincipal =
+        input.loanPrincipal !== undefined
+          ? input.loanPrincipal
+          : existing?.loan_principal !== null &&
+              existing?.loan_principal !== undefined
+            ? toAmount(existing.loan_principal)
+            : null;
+      const loanTotalCount =
+        input.loanTotalCount !== undefined
+          ? input.loanTotalCount
+          : (existing?.loan_total_count ?? null);
+
+      const hasPrincipal = loanPrincipal !== null;
+      const hasTotalCount = loanTotalCount !== null;
+      if (hasPrincipal !== hasTotalCount) {
+        throw new RangeError(
+          'loanPrincipal and loanTotalCount must both be set or both be null.',
+        );
+      }
+      if (hasPrincipal && hasTotalCount) {
+        if (input.remainingCount === null) {
+          throw new RangeError(
+            'Loan details require remainingCount to be set.',
+          );
+        }
+        if (loanPrincipal <= 0n) {
+          throw new RangeError('loanPrincipal must be positive.');
+        }
+        if (
+          !Number.isInteger(loanTotalCount) ||
+          loanTotalCount < 1 ||
+          loanTotalCount > 600
+        ) {
+          throw new RangeError(
+            'loanTotalCount must be an integer between 1 and 600.',
+          );
+        }
+        if (loanTotalCount < input.remainingCount) {
+          throw new RangeError(
+            'loanTotalCount cannot be less than remainingCount.',
+          );
+        }
+      }
+
       let sortOrder = input.sortOrder;
       if (sortOrder === undefined) {
         if (existing) {
@@ -194,6 +241,9 @@ export async function saveRule(
               : (existing?.category_id ?? null),
           is_subscription: input.isSubscription,
           remaining_count: input.remainingCount,
+          loan_principal:
+            loanPrincipal !== null ? loanPrincipal.toString() : null,
+          loan_total_count: loanTotalCount,
           sort_order: sortOrder,
           deleted_at: null,
           created_at: existing?.created_at ?? new Date(nowMs).toISOString(),

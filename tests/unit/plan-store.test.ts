@@ -1132,6 +1132,7 @@ describe('usePlanData and computePlanData', () => {
     expect(initial.pendingIncome).toEqual({
       tx: expect.objectContaining({ id: windfallTx.id }),
       saveAmount: 1_000_000n,
+      annualAmount: 0n,
       windfall: true,
     });
 
@@ -1267,6 +1268,7 @@ describe('usePlanData and computePlanData', () => {
     expect(data.pendingIncome).toEqual({
       tx: olderIncome,
       saveAmount: 1_600_000n,
+      annualAmount: 0n,
       windfall: false,
     });
 
@@ -1296,5 +1298,120 @@ describe('usePlanData and computePlanData', () => {
       { seq: outbox[0].seq, table: 'transactions', rowId: payRes.tx.id },
     ]);
     expect(mocks.notifySyncWrite).toHaveBeenCalledTimes(1);
+  });
+
+  test('saveRule validates loan fields and computePlanData exposes installments and annualAmount rules', async () => {
+    // Rejects loanTotalCount < remainingCount
+    await expect(
+      saveRule(db, HOUSEHOLD_ID, {
+        name: 'Cicilan motor',
+        amount: 850_000n,
+        dayOfMonth: 18,
+        walletId: 'w-bca',
+        isSubscription: false,
+        remainingCount: 14,
+        loanPrincipal: 16_000_000n,
+        loanTotalCount: 10,
+      }),
+    ).rejects.toThrow();
+
+    // Rejects partial loan fields
+    await expect(
+      saveRule(db, HOUSEHOLD_ID, {
+        name: 'Cicilan motor',
+        amount: 850_000n,
+        dayOfMonth: 18,
+        walletId: 'w-bca',
+        isSubscription: false,
+        remainingCount: 14,
+        loanPrincipal: 16_000_000n,
+        loanTotalCount: null,
+      }),
+    ).rejects.toThrow();
+
+    // Rejects loan details on non-installment rule
+    await expect(
+      saveRule(db, HOUSEHOLD_ID, {
+        name: 'Listrik',
+        amount: 420_000n,
+        dayOfMonth: 11,
+        walletId: 'w-bca',
+        isSubscription: false,
+        remainingCount: null,
+        loanPrincipal: 16_000_000n,
+        loanTotalCount: 24,
+      }),
+    ).rejects.toThrow();
+
+    // Valid installment with loan details saves and can be cleared back to monthly
+    const saved = await saveRule(db, HOUSEHOLD_ID, {
+      name: 'Cicilan motor',
+      amount: 850_000n,
+      dayOfMonth: 18,
+      walletId: 'w-bca',
+      isSubscription: false,
+      remainingCount: 14,
+      loanPrincipal: 16_000_000n,
+      loanTotalCount: 24,
+    });
+    expect(saved.loan_principal).toBe('16000000');
+    expect(saved.loan_total_count).toBe(24);
+
+    const household = makeHousehold();
+    const holdingWallet = makeWallet('w-hold', 'Penampung Sari', 'holding');
+    const bca = makeWallet('w-bca', 'BCA', 'bank');
+    const windfallCat = makeCategory('cat-thr', 'Uang tak terduga', 9, {
+      kind: 'income',
+    });
+    const annual = makeGoal('g-stnk', 'Pajak motor', 'annual', {
+      target_amount: '450000',
+      deadline: '2027-03',
+      opening_amount: '150000',
+      monthly_contribution: '0',
+    });
+
+    const holdingIncome = makeTx('tx-hold-in', {
+      kind: 'income',
+      occurred_on: '2026-12-06',
+      wallet_id: 'w-hold',
+      amount: '2000000',
+      category_id: null,
+    });
+    const dataHolding = computePlanData({
+      household,
+      today: '2026-12-08',
+      wallets: [bca, holdingWallet],
+      categories: [windfallCat],
+      goals: [annual],
+      recurringRules: [saved],
+      transactions: [holdingIncome],
+      budgets: [],
+      periodCloses: [],
+    });
+    expect(dataHolding.installments).toHaveLength(1);
+    expect(dataHolding.installmentMonthly).toBe(850_000n);
+    expect(dataHolding.installmentRatio).toBe(9);
+    expect(dataHolding.pendingIncome?.annualAmount).toBe(0n);
+
+    const windfallIncome = makeTx('tx-thr-in', {
+      kind: 'income',
+      occurred_on: '2026-12-07',
+      wallet_id: 'w-bca',
+      amount: '2000000',
+      category_id: 'cat-thr',
+    });
+    const dataWindfall = computePlanData({
+      household,
+      today: '2026-12-08',
+      wallets: [bca, holdingWallet],
+      categories: [windfallCat],
+      goals: [annual],
+      recurringRules: [saved],
+      transactions: [windfallIncome],
+      budgets: [],
+      periodCloses: [],
+    });
+    expect(dataWindfall.pendingIncome?.windfall).toBe(true);
+    expect(dataWindfall.pendingIncome?.annualAmount).toBe(0n);
   });
 });

@@ -4,8 +4,19 @@ import { getAppDatabase } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import { normalizeCategoryName } from '../household/defaults';
 import type { Household } from '../household/household';
+import {
+  annualMonthly,
+  annualTotal as computeAnnualTotal,
+  isDueThisMonth,
+} from '../lib/annual';
 import type { LocalDate } from '../lib/dates';
 import { inPeriod, walletBalance } from '../lib/ledger';
+import {
+  installmentMonthly as computeInstallmentMonthly,
+  installmentRatio as computeInstallmentRatio,
+  loanInfo,
+  type LoanInfo,
+} from '../lib/loans';
 import {
   billDueDate,
   dayIndex,
@@ -49,9 +60,22 @@ export type PlanRuleItem = {
   late: boolean;
 };
 
+export type PlanAnnualItem = {
+  goal: GoalRow;
+  balance: bigint;
+  monthly: bigint;
+  dueThisMonth: boolean;
+};
+
+export type PlanInstallmentItem = {
+  rule: RecurringRuleRow;
+  info: LoanInfo;
+};
+
 export type PendingIncome = {
   tx: TransactionRow;
   saveAmount: bigint;
+  annualAmount: bigint;
   windfall: boolean;
 };
 
@@ -61,6 +85,12 @@ export type PlanData = {
   closes: LocalDate[];
   categories: PlanCategoryItem[];
   rules: PlanRuleItem[];
+  annual: PlanAnnualItem[];
+  annualTotal: bigint;
+  annualSetThisPeriod: boolean;
+  installments: PlanInstallmentItem[];
+  installmentMonthly: bigint;
+  installmentRatio: number;
   billTotal: bigint;
   budgetTotal: bigint;
   planTotal: bigint;
@@ -214,13 +244,72 @@ export function computePlanData(input: ComputePlanInput): PlanData {
     return { row, due, paid };
   });
 
-  const planTotal = billTotal + budgetTotal;
+  const activeSavingsWallets = wallets
+    .filter((w) => w.deleted_at === null && w.kind === 'savings')
+    .sort(compareOldest);
+  const savingsWallet = activeSavingsWallets[0] ?? null;
+  const savingsWalletIds = new Set(activeSavingsWallets.map((w) => w.id));
+
+  const annualGoals = activeGoals
+    .filter((goal) => goal.kind === 'annual')
+    .sort(
+      (a, b) =>
+        a.sort_order - b.sort_order ||
+        a.created_at.localeCompare(b.created_at) ||
+        a.id.localeCompare(b.id),
+    );
+  const annualGoalIds = new Set(annualGoals.map((goal) => goal.id));
+  const annual: PlanAnnualItem[] = annualGoals.map((goal) => {
+    const balance = goalBalance(goal, activeTxs, savingsWalletIds);
+    return {
+      goal,
+      balance,
+      monthly: annualMonthly(goal, balance, today),
+      dueThisMonth: isDueThisMonth(goal, today),
+    };
+  });
+  const annualTotalVal = computeAnnualTotal(annual, today);
+
+  let annualTransferThisPeriod = 0n;
+  let annualSetThisPeriod = false;
+  let annualDailyShortfallThisPeriod = 0n;
+  for (const tx of activeTxs) {
+    if (!inPeriod(tx, period)) {
+      continue;
+    }
+    if (
+      tx.kind === 'transfer' &&
+      tx.goal_id !== null &&
+      annualGoalIds.has(tx.goal_id) &&
+      tx.to_wallet_id !== null &&
+      savingsWalletIds.has(tx.to_wallet_id) &&
+      !savingsWalletIds.has(tx.wallet_id)
+    ) {
+      annualSetThisPeriod = true;
+      annualTransferThisPeriod += toAmount(tx.amount);
+    } else if (
+      tx.kind === 'expense' &&
+      tx.goal_id !== null &&
+      !savingsWalletIds.has(tx.wallet_id)
+    ) {
+      annualDailyShortfallThisPeriod += toAmount(tx.amount);
+    }
+  }
+
+  // Keep planTotal invariant across setAsideAnnual so pace.left never shifts when setting aside annual funds.
+  const annualPlanContribution = annualSetThisPeriod
+    ? annualTransferThisPeriod
+    : annualTotalVal;
+  const planTotal = billTotal + annualPlanContribution + budgetTotal;
   const paceResult = pace({
     period,
     today,
     varSpent,
-    paidBills,
-    unpaidBills,
+    paidBills:
+      paidBills +
+      (annualSetThisPeriod ? annualTransferThisPeriod : 0n) +
+      annualDailyShortfallThisPeriod,
+    unpaidBills: unpaidBills + (annualSetThisPeriod ? 0n : annualTotalVal),
     planTotal,
   });
 
@@ -240,11 +329,14 @@ export function computePlanData(input: ComputePlanInput): PlanData {
   const save = saveTarget(income, household.settings.savePct, activeGoals);
   const res = reserve(income, save, planTotal);
 
-  const activeSavingsWallets = wallets
-    .filter((w) => w.deleted_at === null && w.kind === 'savings')
-    .sort(compareOldest);
-  const savingsWallet = activeSavingsWallets[0] ?? null;
-  const savingsWalletIds = new Set(activeSavingsWallets.map((w) => w.id));
+  const installments: PlanInstallmentItem[] = activeRules
+    .filter((rule) => rule.remaining_count !== null && rule.remaining_count > 0)
+    .map((rule) => ({
+      rule,
+      info: loanInfo(rule, paidRuleIds.has(rule.id), today),
+    }));
+  const instMonthly = computeInstallmentMonthly(activeRules);
+  const instRatio = computeInstallmentRatio(instMonthly, income);
 
   const activeEmergencyGoals = activeGoals
     .filter((g) => g.kind === 'emergency')
@@ -283,6 +375,7 @@ export function computePlanData(input: ComputePlanInput): PlanData {
       : null;
 
   const categoryMap = new Map(categories.map((cat) => [cat.id, cat]));
+  const walletMap = new Map(wallets.map((w) => [w.id, w]));
   const unallocatedIncomes = activeTxs
     .filter(
       (tx) =>
@@ -310,10 +403,15 @@ export function computePlanData(input: ComputePlanInput): PlanData {
       txAmount <= 0n || pctBigInt <= 0n
         ? 0n
         : (txAmount * pctBigInt + 50n) / 100n;
-    if (saveAmount > 0n) {
+    const sourceWallet = walletMap.get(candidate.wallet_id);
+    const isHolding = sourceWallet?.kind === 'holding';
+    const annualAmount =
+      !windfall && !isHolding && !annualSetThisPeriod ? annualTotalVal : 0n;
+    if (saveAmount > 0n || annualAmount > 0n) {
       pendingIncome = {
         tx: candidate,
         saveAmount,
+        annualAmount,
         windfall,
       };
       break;
@@ -326,6 +424,12 @@ export function computePlanData(input: ComputePlanInput): PlanData {
     closes,
     categories: planCategories,
     rules,
+    annual,
+    annualTotal: annualTotalVal,
+    annualSetThisPeriod,
+    installments,
+    installmentMonthly: instMonthly,
+    installmentRatio: instRatio,
     billTotal,
     budgetTotal,
     planTotal,

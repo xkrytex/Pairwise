@@ -1,6 +1,7 @@
 import { useContext } from 'react';
 import { HouseholdSetup } from '../dev/HouseholdSetup';
 import type { Household } from '../household/household';
+import { History } from '../screens/History';
 import { Home } from '../screens/Home';
 import { RecordSheet } from '../sheets/RecordSheet';
 import { Icon } from '../ui/icons';
@@ -49,22 +50,11 @@ function AppShellContent({
   function renderScreen() {
     if (topStack === 'history') {
       return (
-        <>
-          <Hero
-            title="Riwayat"
-            back
-            onBack={back}
-            onSettings={() => push('settings')}
-          />
-          <div className="pad">
-            <div className="section">
-              <p className="plain meta">Riwayat catatan periode ini.</p>
-              {params.walletId ? (
-                <p className="plain meta">Dompet: {params.walletId}</p>
-              ) : null}
-            </div>
-          </div>
-        </>
+        <History
+          household={household}
+          currentUserId={currentUserId}
+          walletId={params.walletId}
+        />
       );
     }
 

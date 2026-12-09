@@ -1,0 +1,594 @@
+import 'fake-indexeddb/auto';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { AppShell } from '../../src/app/AppShell';
+import {
+  NavigationProvider,
+  useNavigation,
+} from '../../src/app/navigation';
+import { createDatabase, type AppDatabase } from '../../src/db/database';
+import type { Household } from '../../src/household/household';
+import { todayIn } from '../../src/lib/dates';
+import { History } from '../../src/screens/History';
+import type { CategoryRow, TransactionRow, WalletRow } from '../../src/sync/tables';
+import { SheetProvider, ToastProvider } from '../../src/ui/primitives';
+
+const appMocks = vi.hoisted(() => ({
+  getAppDatabase: vi.fn(),
+}));
+
+vi.mock('../../src/auth/session', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/auth/session')>();
+  return {
+    ...actual,
+    getAppDatabase: appMocks.getAppDatabase,
+    notifySyncWrite: vi.fn(),
+  };
+});
+
+const HOUSEHOLD_ID = '22222222-2222-4222-8222-222222222222';
+const ADMIN_ID = 'user-admin';
+const PARTNER_ID = 'user-partner';
+
+function makeHousehold(overrides: Partial<Household> = {}): Household {
+  return {
+    id: HOUSEHOLD_ID,
+    name: 'Keluarga Harmoni',
+    payday: 25,
+    timezone: 'Asia/Jakarta',
+    role: 'admin',
+    settings: {
+      setupDone: true,
+      savePct: 20,
+      windfallPct: 50,
+      periodMode: 'payday',
+    },
+    members: [
+      {
+        userId: ADMIN_ID,
+        displayName: 'Budi',
+        role: 'admin',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+      },
+      {
+        userId: PARTNER_ID,
+        displayName: 'Rina',
+        role: 'member',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function makeWallet(
+  id: string,
+  name: string,
+  kind: WalletRow['kind'] = 'bank',
+  openingBalance = '0',
+  overrides: Partial<WalletRow> = {},
+): WalletRow {
+  return {
+    id,
+    household_id: HOUSEHOLD_ID,
+    hlc: '000000000000001-00000-00000000000000000000000000000000',
+    updated_by: ADMIN_ID,
+    deleted_at: null,
+    server_seq: 1,
+    created_at: '2026-11-25T00:00:00.000Z',
+    name,
+    kind,
+    owner_user_id: null,
+    currency: 'IDR',
+    opening_balance: openingBalance,
+    reconciled_on: null,
+    sort_order: 0,
+    ...overrides,
+  };
+}
+
+function makeCategory(
+  id: string,
+  name: string,
+  kind: CategoryRow['kind'] = 'expense',
+): CategoryRow {
+  return {
+    id,
+    household_id: HOUSEHOLD_ID,
+    hlc: '000000000000001-00000-00000000000000000000000000000000',
+    updated_by: ADMIN_ID,
+    deleted_at: null,
+    server_seq: 1,
+    created_at: '2026-11-25T00:00:00.000Z',
+    name,
+    kind,
+    parent_id: null,
+    icon: null,
+    group_kind: kind === 'expense' ? 'needs' : null,
+    sort_order: 0,
+  };
+}
+
+function makeTx(
+  id: string,
+  overrides: Partial<TransactionRow> = {},
+): TransactionRow {
+  return {
+    id,
+    household_id: HOUSEHOLD_ID,
+    hlc: '000000000000001-00000-00000000000000000000000000000000',
+    updated_by: ADMIN_ID,
+    deleted_at: null,
+    server_seq: 1,
+    created_at: '2026-12-09T01:00:00.000Z',
+    kind: 'expense',
+    occurred_on: '2026-12-09',
+    wallet_id: 'w-bca',
+    to_wallet_id: null,
+    amount: '50000',
+    category_id: 'cat-dapur',
+    paid_by: ADMIN_ID,
+    note: 'Sayur bayam',
+    tags: [],
+    parent_id: null,
+    ...overrides,
+  };
+}
+
+let db: AppDatabase;
+
+function renderHistory(
+  props: Partial<React.ComponentProps<typeof History>> = {},
+) {
+  return render(
+    <ToastProvider position="above-nav">
+      <NavigationProvider>
+        <SheetProvider>
+          <div id="app-root" className="app">
+            <main className="view">
+              <History
+                household={makeHousehold()}
+                currentUserId={ADMIN_ID}
+                db={db}
+                today="2026-12-09"
+                {...props}
+              />
+            </main>
+          </div>
+        </SheetProvider>
+      </NavigationProvider>
+    </ToastProvider>,
+  );
+}
+
+beforeEach(() => {
+  db = createDatabase(`keuangan-history-test-${crypto.randomUUID()}`);
+  appMocks.getAppDatabase.mockReturnValue(db);
+});
+
+afterEach(async () => {
+  cleanup();
+  vi.restoreAllMocks();
+  db.close();
+  await db.delete();
+});
+
+describe('History', () => {
+  test('renders hero spending summary, day groupings newest first, time, unsent and edited markers', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA', 'bank', '500000'),
+      makeWallet('w-tunai', 'Tunai', 'cash', '100000'),
+    ]);
+    await db.categories.add(makeCategory('cat-dapur', 'Dapur'));
+
+    const createdMs = Date.parse('2026-12-09T02:30:00.000Z');
+    const editedHlc = `${String(createdMs + 120_000).padStart(15, '0')}-00000-00000000000000000000000000000000`;
+
+    await db.transactions.bulkAdd([
+      makeTx('tx-1', {
+        occurred_on: '2026-12-09',
+        created_at: '2026-12-09T02:30:00.000Z', // 09.30 WIB
+        hlc: editedHlc,
+        amount: '35000',
+        note: 'Sayur sop',
+      }),
+      makeTx('tx-2', {
+        occurred_on: '2026-12-08',
+        created_at: '2026-12-08T01:15:00.000Z', // 08.15 WIB
+        amount: '15000',
+        wallet_id: 'w-tunai',
+        note: 'Parkir pasar',
+      }),
+      makeTx('tx-in', {
+        kind: 'income',
+        occurred_on: '2026-12-08',
+        created_at: '2026-12-08T00:30:00.000Z',
+        amount: '8000000',
+        category_id: null,
+        note: 'Gaji',
+      }),
+    ]);
+    await db.outbox.add({ table: 'transactions', rowId: 'tx-1' });
+
+    const { container } = renderHistory();
+
+    await waitFor(() => {
+      expect(screen.getByText('Uang keluar Rp50.000')).toBeTruthy();
+    });
+    expect(
+      screen.getByText('dari 2 catatan, 25 Nov sampai hari ini.'),
+    ).toBeTruthy();
+
+    const searchInput = screen.getByLabelText('Cari catatan');
+    expect(searchInput.getAttribute('placeholder')).toBe(
+      'Cari: sayur, bensin, Rina',
+    );
+
+    const dayHeadings = Array.from(container.querySelectorAll('h3.daylbl')).map(
+      (el) => el.textContent,
+    );
+    expect(dayHeadings).toEqual(['Rabu, 9 Des', 'Selasa, 8 Des']);
+
+    expect(
+      screen.getByText('Dapur, BCA, Kamu, 09.30, belum terkirim, diubah'),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('Dapur, Tunai, Kamu, 08.15'),
+    ).toBeTruthy();
+  });
+
+  test('search "sayur" shows only transactions matching sayur, and search with partner name shows partner transactions', async () => {
+    await db.wallets.add(makeWallet('w-bca', 'BCA', 'bank', '500000'));
+    await db.categories.add(makeCategory('cat-dapur', 'Dapur'));
+    await db.transactions.bulkAdd([
+      makeTx('tx-sayur', {
+        occurred_on: '2026-12-09',
+        note: 'Beli sayur pagi',
+        paid_by: ADMIN_ID,
+      }),
+      makeTx('tx-bensin', {
+        occurred_on: '2026-12-09',
+        note: 'Bensin motor',
+        paid_by: PARTNER_ID,
+      }),
+      makeTx('tx-kopi', {
+        occurred_on: '2026-12-08',
+        note: 'Es kopi',
+        paid_by: ADMIN_ID,
+      }),
+    ]);
+
+    renderHistory();
+
+    await waitFor(() => {
+      expect(screen.getByText('Beli sayur pagi')).toBeTruthy();
+    });
+
+    const searchInput = screen.getByLabelText('Cari catatan');
+    fireEvent.change(searchInput, { target: { value: 'sayur' } });
+
+    expect(screen.getByText('Beli sayur pagi')).toBeTruthy();
+    expect(screen.queryByText('Bensin motor')).toBeNull();
+    expect(screen.queryByText('Es kopi')).toBeNull();
+
+    fireEvent.change(searchInput, { target: { value: 'Rina' } });
+
+    expect(screen.getByText('Bensin motor')).toBeTruthy();
+    expect(screen.queryByText('Beli sayur pagi')).toBeNull();
+    expect(screen.queryByText('Es kopi')).toBeNull();
+  });
+
+  test('chip "Pindah" shows both transfer and adjustment transactions', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA', 'bank', '500000'),
+      makeWallet('w-tunai', 'Tunai', 'cash', '100000'),
+    ]);
+    await db.transactions.bulkAdd([
+      makeTx('tx-out', {
+        kind: 'expense',
+        note: 'Jajan',
+        category_id: null,
+      }),
+      makeTx('tx-in', {
+        kind: 'income',
+        note: 'Bonus',
+        category_id: null,
+      }),
+      makeTx('tx-trf', {
+        kind: 'transfer',
+        wallet_id: 'w-bca',
+        to_wallet_id: 'w-tunai',
+        category_id: null,
+        note: 'Tarik tunai',
+      }),
+      makeTx('tx-adj', {
+        kind: 'adjustment',
+        wallet_id: 'w-tunai',
+        category_id: null,
+        amount: '-10000',
+        note: 'Selisih dompet',
+      }),
+    ]);
+
+    renderHistory();
+
+    await waitFor(() => {
+      expect(screen.getByText('Jajan')).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pindah' }));
+
+    expect(screen.getByText('Tarik tunai')).toBeTruthy();
+    expect(screen.getByText('Selisih dompet')).toBeTruthy();
+    expect(screen.queryByText('Jajan')).toBeNull();
+    expect(screen.queryByText('Bonus')).toBeNull();
+  });
+
+  test('opened with walletId shows removable wallet chip and clicking it clears the filter', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA', 'bank', '500000'),
+      makeWallet('w-tunai', 'Tunai', 'cash', '100000'),
+    ]);
+    await db.transactions.bulkAdd([
+      makeTx('tx-bca', {
+        wallet_id: 'w-bca',
+        note: 'Transfer belanja',
+        category_id: null,
+      }),
+      makeTx('tx-tunai', {
+        wallet_id: 'w-tunai',
+        note: 'Parkir tunai',
+        category_id: null,
+      }),
+    ]);
+
+    renderHistory({ walletId: 'w-bca' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Transfer belanja')).toBeTruthy();
+    });
+    expect(screen.queryByText('Parkir tunai')).toBeNull();
+
+    const walletChip = screen.getByText('BCA ✕');
+    expect(walletChip).toBeTruthy();
+
+    fireEvent.click(walletChip);
+
+    expect(screen.queryByText('BCA ✕')).toBeNull();
+    expect(screen.getByText('Transfer belanja')).toBeTruthy();
+    expect(screen.getByText('Parkir tunai')).toBeTruthy();
+  });
+
+  test('zero matches with filter shows filter empty copy and "Hapus saringan" restores all transactions', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA', 'bank', '500000'),
+      makeWallet('w-tunai', 'Tunai', 'cash', '100000'),
+    ]);
+    await db.transactions.bulkAdd([
+      makeTx('tx-1', {
+        wallet_id: 'w-bca',
+        note: 'Sayur',
+        category_id: null,
+      }),
+      makeTx('tx-2', {
+        wallet_id: 'w-tunai',
+        note: 'Bensin',
+        category_id: null,
+      }),
+    ]);
+
+    renderHistory({ walletId: 'w-bca' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Sayur')).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText('Cari catatan'), {
+      target: { value: 'martabak' },
+    });
+
+    expect(
+      screen.getByText(
+        'Tidak ada catatan yang cocok dengan "martabak". Coba kata lain atau hapus saringan.',
+      ),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hapus saringan' }));
+
+    expect(screen.getByText('Sayur')).toBeTruthy();
+    expect(screen.getByText('Bensin')).toBeTruthy();
+    expect(screen.queryByText('BCA ✕')).toBeNull();
+    expect(
+      (screen.getByLabelText('Cari catatan') as HTMLInputElement).value,
+    ).toBe('');
+  });
+
+  test('shows truly empty period message when no transactions exist in period', async () => {
+    await db.wallets.add(makeWallet('w-bca', 'BCA', 'bank', '500000'));
+
+    renderHistory();
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Belum ada catatan di periode ini. Tekan Catat setiap kali uang keluar atau masuk.',
+        ),
+      ).toBeTruthy();
+    });
+  });
+
+  test('"Periode sebelumnya" loads previous period transactions with "{tgl} sampai {tgl}" heading', async () => {
+    await db.wallets.add(makeWallet('w-bca', 'BCA', 'bank', '500000'));
+    await db.transactions.bulkAdd([
+      makeTx('tx-curr', {
+        occurred_on: '2026-12-09',
+        note: 'Belanja sekarang',
+        category_id: null,
+      }),
+      makeTx('tx-prev-1', {
+        occurred_on: '2026-11-10',
+        note: 'Listrik bulan lalu',
+        category_id: null,
+      }),
+      makeTx('tx-prev-2', {
+        occurred_on: '2026-10-12',
+        note: 'Dua periode lalu',
+        category_id: null,
+      }),
+    ]);
+
+    renderHistory();
+
+    await waitFor(() => {
+      expect(screen.getByText('Belanja sekarang')).toBeTruthy();
+    });
+    expect(screen.queryByText('Listrik bulan lalu')).toBeNull();
+    expect(screen.queryByText('Dua periode lalu')).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Periode sebelumnya' }),
+    );
+
+    expect(screen.getByText('25 Okt sampai 24 Nov')).toBeTruthy();
+    expect(screen.getByText('Listrik bulan lalu')).toBeTruthy();
+    expect(screen.queryByText('Dua periode lalu')).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Periode sebelumnya' }),
+    );
+
+    expect(screen.getByText('25 Sep sampai 24 Okt')).toBeTruthy();
+    expect(screen.getByText('Dua periode lalu')).toBeTruthy();
+  });
+
+  test('clicking a transaction opens TxInfoSheet and closing restores focus to row', async () => {
+    await db.wallets.add(makeWallet('w-bca', 'BCA', 'bank', '500000'));
+    await db.categories.add(makeCategory('cat-dapur', 'Dapur'));
+    await db.transactions.add(
+      makeTx('tx-open', {
+        occurred_on: '2026-12-09',
+        amount: '45000',
+        note: 'Minyak goreng',
+      }),
+    );
+
+    renderHistory();
+
+    await waitFor(() => {
+      expect(screen.getByText('Minyak goreng')).toBeTruthy();
+    });
+
+    const rowBtn = screen.getByRole('button', { name: /Minyak goreng/ });
+    fireEvent.click(rowBtn);
+
+    const dialog = screen.getByRole('dialog');
+    expect(
+      within(dialog).getByRole('heading', { name: 'Minyak goreng' }),
+    ).toBeTruthy();
+    expect(within(dialog).getByText('Rp45.000')).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tutup' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(rowBtn);
+  });
+
+  test('wires into AppShell stack screen history with walletId param from navigation', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA', 'bank', '500000'),
+      makeWallet('w-tunai', 'Tunai', 'cash', '100000'),
+    ]);
+    const realToday = todayIn('Asia/Jakarta');
+    await db.transactions.bulkAdd([
+      makeTx('tx-1', {
+        occurred_on: realToday,
+        wallet_id: 'w-bca',
+        note: 'Belanja BCA',
+        category_id: null,
+      }),
+      makeTx('tx-2', {
+        occurred_on: realToday,
+        wallet_id: 'w-tunai',
+        note: 'Belanja Tunai',
+        category_id: null,
+      }),
+    ]);
+
+    function PushHistoryWithWallet() {
+      const { push } = useNavigation();
+      return (
+        <button
+          type="button"
+          onClick={() => push('history', { walletId: 'w-bca' })}
+        >
+          Buka riwayat BCA
+        </button>
+      );
+    }
+
+    render(
+      <NavigationProvider>
+        <PushHistoryWithWallet />
+        <AppShell
+          household={makeHousehold()}
+          currentUserId={ADMIN_ID}
+          onHouseholdUpdated={() => {}}
+          onSignedOut={() => {}}
+        />
+      </NavigationProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Buka riwayat BCA' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('BCA ✕')).toBeTruthy();
+    });
+    expect(screen.getByText('Belanja BCA')).toBeTruthy();
+    expect(screen.queryByText('Belanja Tunai')).toBeNull();
+  });
+
+  test('shows red notice when database read fails', async () => {
+    const brokenDb = {
+      wallets: {
+        where: () => ({
+          equals: () => ({
+            toArray: () => Promise.reject(new Error('IDB failed')),
+          }),
+        }),
+      },
+      categories: {
+        where: () => ({
+          equals: () => ({
+            toArray: () => Promise.reject(new Error('IDB failed')),
+          }),
+        }),
+      },
+      transactions: {
+        where: () => ({
+          equals: () => ({
+            filter: () => ({
+              toArray: () => Promise.reject(new Error('IDB failed')),
+            }),
+          }),
+        }),
+      },
+      outbox: {
+        toArray: () => Promise.reject(new Error('IDB failed')),
+      },
+    } as unknown as AppDatabase;
+
+    renderHistory({ db: brokenDb });
+
+    await waitFor(() => {
+      expect(screen.getByText('Gagal memuat catatan')).toBeTruthy();
+    });
+  });
+});

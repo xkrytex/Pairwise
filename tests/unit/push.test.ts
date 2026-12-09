@@ -347,6 +347,50 @@ describe('pushPending', () => {
     expect(result).toEqual({ sent: 0 });
     expect(transport.getApplyCalls()).toHaveLength(0);
   });
+
+  test('pushes debts before transactions in FK-safe order', async () => {
+    const wallet = await writeLocal(db, 'wallets', makeWalletInput(), BASE_NOW_MS);
+    const debtId = '66666666-6666-4666-8666-666666666601';
+    await writeLocal(
+      db,
+      'transactions',
+      makeTransactionInput({
+        id: '77777777-7777-4777-8777-777777777701',
+        kind: 'adjustment',
+        wallet_id: wallet.id,
+        category_id: null,
+        amount: '1000000',
+        note: 'Pinjam dari Kak Dewi',
+        debt_id: debtId,
+      }),
+      BASE_NOW_MS + 100,
+    );
+    await writeLocal(
+      db,
+      'debts',
+      {
+        id: debtId,
+        household_id: HOUSEHOLD_ID,
+        name: 'Kak Dewi',
+        direction: 'owe',
+        promise: null,
+        sort_order: 0,
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+      },
+      BASE_NOW_MS + 200,
+    );
+
+    const result = await pushPending(db, transport);
+    expect(result).toEqual({ sent: 3 });
+
+    const pushedTables = transport.getApplyCalls().map((c) => c.table);
+    expect(pushedTables.indexOf('debts')).toBeGreaterThanOrEqual(0);
+    expect(pushedTables.indexOf('transactions')).toBeGreaterThanOrEqual(0);
+    expect(pushedTables.indexOf('debts')).toBeLessThan(
+      pushedTables.indexOf('transactions'),
+    );
+  });
 });
 
 describe('createSupabaseTransport.applyChanges & getSupabase', () => {
@@ -380,6 +424,35 @@ describe('createSupabaseTransport.applyChanges & getSupabase', () => {
     expect(rpcMock).toHaveBeenNthCalledWith(2, 'apply_changes', {
       p_table: 'transactions',
       p_rows: [expect.objectContaining({ id: 'id-2', amount: '99000' })],
+    });
+
+    const rulePayload = {
+      id: 'id-3',
+      household_id: HOUSEHOLD_ID,
+      name: 'Cicilan motor',
+      amount: 850000 as unknown as string,
+      day_of_month: 18,
+      wallet_id: 'id-1',
+      category_id: null,
+      is_subscription: false,
+      remaining_count: 14,
+      loan_principal: 16000000 as unknown as string,
+      loan_total_count: 24,
+      sort_order: 0,
+      deleted_at: null,
+      created_at: '2026-12-08T00:00:00.000Z',
+      hlc: formatHlc({ wallMs: BASE_NOW_MS, counter: 2, nodeId: 'a'.repeat(32) }),
+    };
+    await supabaseTransport.applyChanges('recurring_rules', [rulePayload]);
+    expect(rpcMock).toHaveBeenNthCalledWith(3, 'apply_changes', {
+      p_table: 'recurring_rules',
+      p_rows: [
+        expect.objectContaining({
+          id: 'id-3',
+          amount: '850000',
+          loan_principal: '16000000',
+        }),
+      ],
     });
   });
 
@@ -436,49 +509,5 @@ describe('createSupabaseTransport.applyChanges & getSupabase', () => {
     expect(first).toBe(second);
     expect(typeof first.rpc).toBe('function');
     expect(typeof first.from).toBe('function');
-  });
-
-  test('pushes debts before transactions in FK-safe order', async () => {
-    const wallet = await writeLocal(db, 'wallets', makeWalletInput(), BASE_NOW_MS);
-    const debtId = '66666666-6666-4666-8666-666666666601';
-    await writeLocal(
-      db,
-      'transactions',
-      makeTransactionInput({
-        id: '77777777-7777-4777-8777-777777777701',
-        kind: 'adjustment',
-        wallet_id: wallet.id,
-        category_id: null,
-        amount: '1000000',
-        note: 'Pinjam dari Kak Dewi',
-        debt_id: debtId,
-      }),
-      BASE_NOW_MS + 100,
-    );
-    await writeLocal(
-      db,
-      'debts',
-      {
-        id: debtId,
-        household_id: HOUSEHOLD_ID,
-        name: 'Kak Dewi',
-        direction: 'owe',
-        promise: null,
-        sort_order: 0,
-        deleted_at: null,
-        created_at: '2026-12-08T00:00:00.000Z',
-      },
-      BASE_NOW_MS + 200,
-    );
-
-    const result = await pushPending(db, transport);
-    expect(result).toEqual({ sent: 3 });
-
-    const pushedTables = transport.getApplyCalls().map((c) => c.table);
-    expect(pushedTables.indexOf('debts')).toBeGreaterThanOrEqual(0);
-    expect(pushedTables.indexOf('transactions')).toBeGreaterThanOrEqual(0);
-    expect(pushedTables.indexOf('debts')).toBeLessThan(
-      pushedTables.indexOf('transactions'),
-    );
   });
 });

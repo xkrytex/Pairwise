@@ -214,7 +214,7 @@ grant execute on function public.remove_member(uuid, uuid) to service_role;
 
 -- Expand audit_log_action_check non-destructively to record member_removed events.
 alter table public.audit_log
-  drop constraint audit_log_action_check;
+  drop constraint if exists audit_log_action_check;
 
 alter table public.audit_log
   add constraint audit_log_action_check

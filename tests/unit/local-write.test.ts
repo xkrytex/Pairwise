@@ -54,6 +54,7 @@ describe('tables.toAmount', () => {
       'categories',
       'goals',
       'recurring_rules',
+      'debts',
       'transactions',
       'budgets',
       'period_closes',
@@ -249,5 +250,152 @@ describe('local-write', () => {
     expect(updated.splits).toEqual(initial.splits);
     expect(updated.goal_id).toBe(initial.goal_id);
     expect(updated.rule_id).toBe(initial.rule_id);
+  });
+
+  test('preserves debt_id on transaction update when omitted and clears when null', async () => {
+    const txId = '55555555-5555-4555-8555-555555555557';
+    const debtId = '88888888-8888-4888-8888-888888888881';
+    await writeLocal(
+      db,
+      'transactions',
+      {
+        id: txId,
+        household_id: '22222222-2222-4222-8222-222222222222',
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        kind: 'adjustment',
+        occurred_on: '2026-12-08',
+        wallet_id: '11111111-1111-4111-8111-111111111111',
+        to_wallet_id: null,
+        amount: '1000000',
+        category_id: null,
+        paid_by: null,
+        note: 'Pinjam dari Kak Dewi',
+        tags: [],
+        parent_id: null,
+        debt_id: debtId,
+      },
+      1765100000000,
+    );
+
+    const preserved = await writeLocal(
+      db,
+      'transactions',
+      {
+        id: txId,
+        household_id: '22222222-2222-4222-8222-222222222222',
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        kind: 'adjustment',
+        occurred_on: '2026-12-08',
+        wallet_id: '11111111-1111-4111-8111-111111111111',
+        to_wallet_id: null,
+        amount: '1000000',
+        category_id: null,
+        paid_by: null,
+        note: 'Pinjam dari Kak Dewi (ubah)',
+        tags: [],
+        parent_id: null,
+      },
+      1765100001000,
+    );
+    expect(preserved.debt_id).toBe(debtId);
+
+    const cleared = await writeLocal(
+      db,
+      'transactions',
+      {
+        id: txId,
+        household_id: '22222222-2222-4222-8222-222222222222',
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        kind: 'adjustment',
+        occurred_on: '2026-12-08',
+        wallet_id: '11111111-1111-4111-8111-111111111111',
+        to_wallet_id: null,
+        amount: '1000000',
+        category_id: null,
+        paid_by: null,
+        note: 'Koreksi biasa',
+        tags: [],
+        parent_id: null,
+        debt_id: null,
+      },
+      1765100002000,
+    );
+    expect(cleared.debt_id).toBeNull();
+  });
+
+  test('preserves recurring_rules loan fields when omitted and clears when null', async () => {
+    const ruleId = '99999999-9999-4999-8999-999999999901';
+    const created = await writeLocal(
+      db,
+      'recurring_rules',
+      {
+        id: ruleId,
+        household_id: '22222222-2222-4222-8222-222222222222',
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        name: 'Cicilan motor',
+        amount: '850000',
+        day_of_month: 18,
+        wallet_id: '11111111-1111-4111-8111-111111111111',
+        category_id: null,
+        is_subscription: false,
+        remaining_count: 14,
+        loan_principal: '16000000',
+        loan_total_count: 24,
+        sort_order: 0,
+      },
+      1765100000000,
+    );
+    expect(created.loan_principal).toBe('16000000');
+    expect(created.loan_total_count).toBe(24);
+
+    const preserved = await writeLocal(
+      db,
+      'recurring_rules',
+      {
+        id: ruleId,
+        household_id: '22222222-2222-4222-8222-222222222222',
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        name: 'Cicilan motor',
+        amount: '850000',
+        day_of_month: 18,
+        wallet_id: '11111111-1111-4111-8111-111111111111',
+        category_id: null,
+        is_subscription: false,
+        remaining_count: 13,
+        sort_order: 0,
+      },
+      1765100001000,
+    );
+    expect(preserved.loan_principal).toBe('16000000');
+    expect(preserved.loan_total_count).toBe(24);
+
+    const cleared = await writeLocal(
+      db,
+      'recurring_rules',
+      {
+        id: ruleId,
+        household_id: '22222222-2222-4222-8222-222222222222',
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        name: 'Cicilan motor',
+        amount: '850000',
+        day_of_month: 18,
+        wallet_id: '11111111-1111-4111-8111-111111111111',
+        category_id: null,
+        is_subscription: false,
+        remaining_count: null,
+        loan_principal: null,
+        loan_total_count: null,
+        sort_order: 0,
+      },
+      1765100002000,
+    );
+    expect(cleared.loan_principal).toBeNull();
+    expect(cleared.loan_total_count).toBeNull();
   });
 });

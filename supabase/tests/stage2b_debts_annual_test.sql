@@ -1,5 +1,5 @@
 begin;
-select plan(40);
+select plan(42);
 
 create function pg_temp.exec_row_count(stmt text) returns integer
 language plpgsql
@@ -86,12 +86,16 @@ insert into public.goals (id, household_id, hlc, server_seq, name, kind, target_
 insert into public.recurring_rules (id, household_id, hlc, server_seq, name, amount, day_of_month, wallet_id, remaining_count) values
   ('55555555-5555-4555-8555-555555555501', '22222222-2222-4222-8222-222222222201', pg_temp.make_hlc(-4700), 4, 'Listrik', 350000, 10, '33333333-3333-4333-8333-333333333301', null);
 
+insert into public.transactions (id, household_id, hlc, server_seq, kind, occurred_on, wallet_id, amount, note) values
+  ('77777777-7777-4777-8777-777777777700', '22222222-2222-4222-8222-222222222201', pg_temp.make_hlc(-4650), 5, 'expense', '2026-12-07', '33333333-3333-4333-8333-333333333301', 50000, 'Belanja lama');
+
 -- 6. Existing rows exist and remain valid.
 select is(
   (select count(*)::int from public.goals where id = '44444444-4444-4444-8444-444444444401')
-  + (select count(*)::int from public.recurring_rules where id = '55555555-5555-4555-8555-555555555501'),
-  2,
-  'Existing Stage 2a goals and recurring_rules remain valid'
+  + (select count(*)::int from public.recurring_rules where id = '55555555-5555-4555-8555-555555555501')
+  + (select count(*)::int from public.transactions where id = '77777777-7777-4777-8777-777777777700' and debt_id is null),
+  3,
+  'Existing Stage 2a goals, recurring_rules, and transactions remain valid'
 );
 
 -- Act as admin_a (household A).
@@ -574,6 +578,39 @@ select is(
   (select display_name from public.household_members where user_id = '11111111-1111-4111-8111-111111111102'),
   'Rina',
   'removed member display_name remains readable for historical transactions'
+);
+
+-- 41. Cross-household transactions.debt_id FK fails when checked immediately.
+reset role;
+insert into public.debts (id, household_id, hlc, server_seq, name, direction) values
+  ('66666666-6666-4666-8666-666666666699', '22222222-2222-4222-8222-222222222202', pg_temp.make_hlc(-2400), 1, 'Utang B', 'owe');
+
+select throws_ok(
+  $$
+    set constraints public.transactions_household_debt_fkey immediate;
+    insert into public.transactions (id, household_id, hlc, server_seq, kind, occurred_on, wallet_id, amount, note, debt_id)
+    values (
+      '77777777-7777-4777-8777-777777777799',
+      '22222222-2222-4222-8222-222222222201',
+      pg_temp.make_hlc(-2390),
+      99,
+      'adjustment',
+      '2026-12-08',
+      '33333333-3333-4333-8333-333333333301',
+      100000,
+      'Cross-tenant debt link',
+      '66666666-6666-4666-8666-666666666699'
+    );
+  $$,
+  '23503',
+  null,
+  'transactions.debt_id rejects cross-household debt reference'
+);
+
+-- 42. All deferred constraints remain valid across the whole test transaction.
+select lives_ok(
+  $$set constraints all immediate$$,
+  'all deferred constraints hold at end of test'
 );
 
 select * from finish();

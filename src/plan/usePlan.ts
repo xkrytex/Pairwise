@@ -311,11 +311,13 @@ export function computePlanData(input: ComputePlanInput): PlanData {
       txAmount <= 0n || pctBigInt <= 0n
         ? 0n
         : (txAmount * pctBigInt + 50n) / 100n;
-    pendingIncome = {
-      tx: newestIncome,
-      saveAmount,
-      windfall,
-    };
+    if (saveAmount > 0n) {
+      pendingIncome = {
+        tx: newestIncome,
+        saveAmount,
+        windfall,
+      };
+    }
   }
 
   return {

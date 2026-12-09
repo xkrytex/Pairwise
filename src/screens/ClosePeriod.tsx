@@ -4,7 +4,12 @@ import { useNavigation } from '../app/navigation';
 import { getAppDatabase } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import type { Household } from '../household/household';
-import { formatDateShort, todayIn, type LocalDate } from '../lib/dates';
+import {
+  addDays,
+  formatDateShort,
+  todayIn,
+  type LocalDate,
+} from '../lib/dates';
 import { isDailyWallet, sortWallets, walletBalance } from '../lib/ledger';
 import { formatRupiah } from '../lib/money';
 import { resolvePeriod } from '../lib/period';
@@ -188,6 +193,10 @@ export function ClosePeriod({
   const emergencyName = planData.emergency?.name ?? 'Dana darurat';
   const isPaydayMode = household.settings.periodMode === 'payday';
 
+  const closingActionDate = effectiveEarly
+    ? addDays(currentToday, -1)
+    : currentToday;
+
   const newStart = effectiveEarly ? currentToday : period.nextPayday;
   const newEnd = resolvePeriod(
     household.payday,
@@ -332,7 +341,7 @@ export function ClosePeriod({
                                   household={household}
                                   userId={currentUserId}
                                   db={activeDb}
-                                  today={currentToday}
+                                  today={closingActionDate}
                                   onClose={closeSheet}
                                 />,
                                 event.currentTarget,
@@ -394,7 +403,7 @@ export function ClosePeriod({
                                     household={household}
                                     userId={currentUserId}
                                     db={activeDb}
-                                    today={currentToday}
+                                    today={closingActionDate}
                                     initialWalletId={wallet.id}
                                     onClose={closeSheet}
                                   />,

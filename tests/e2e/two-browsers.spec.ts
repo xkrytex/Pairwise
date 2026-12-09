@@ -63,9 +63,8 @@ test.describe.serial('two-browser household sync', () => {
   const wifeEmail = `e2e-wife-${suffix}@example.com`;
   const wifePassword = `WifePass-${suffix}!`;
   const today = todayIn('Asia/Jakarta');
-  // Keep today around day 9 of the period so pace() produces a deterministic out-of-plan date on any calendar day.
-  const rawPayday = Number(addDays(today, -8).slice(8, 10));
-  const setupPayday = Math.min(28, Math.max(1, rawPayday));
+  // Keep today on day 9 of the period on every calendar day so pace() yields a deterministic out-of-plan date.
+  const setupPayday = Number(addDays(today, -8).slice(8, 10));
 
   let admin: SupabaseClient | null = null;
   let husbandUser: TestUser | null = null;

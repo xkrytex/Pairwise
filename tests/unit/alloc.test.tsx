@@ -1316,4 +1316,51 @@ describe('AllocSheet', () => {
     );
     expect(raceTransfers).toHaveLength(1);
   });
+
+  test('does not show pending allocation notice on Home when savePct is 0', async () => {
+    await seedWalletsAndCategories(db);
+    await writeLocal(db, 'transactions', {
+      id: 'tx-income-zero-pct',
+      household_id: HOUSEHOLD_ID,
+      kind: 'income',
+      occurred_on: '2026-12-01',
+      wallet_id: 'w-bca',
+      to_wallet_id: null,
+      amount: '8000000',
+      category_id: 'cat-gaji',
+      paid_by: ADMIN_ID,
+      note: 'Gaji',
+      tags: [],
+      parent_id: null,
+      splits: null,
+      goal_id: null,
+      rule_id: null,
+      deleted_at: null,
+      created_at: '2026-12-01T02:00:00.000Z',
+    });
+
+    const zeroPctHousehold = makeHousehold({
+      settings: {
+        setupDone: true,
+        savePct: 0,
+        windfallPct: 50,
+        periodMode: 'payday',
+        leftoverAction: 'save',
+      },
+    });
+
+    renderInsideProviders(
+      <Home
+        household={zeroPctHousehold}
+        currentUserId={ADMIN_ID}
+        db={db}
+        today="2026-12-09"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
+    });
+    expect(screen.queryByText(/belum disisihkan/)).toBeNull();
+  });
 });

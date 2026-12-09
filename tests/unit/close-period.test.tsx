@@ -1143,4 +1143,109 @@ describe('Task 10: ClosePeriod and early salary', () => {
     expect(await db.outbox.count()).toBe(0);
     expect(mocks.notifySyncWrite).not.toHaveBeenCalled();
   });
+
+  test('early-mode ClosePeriod dates bill payment and reconciliation on addDays(today, -1) inside closing period', async () => {
+    await seedStandardData(db);
+    await writeLocal(db, 'recurring_rules', {
+      id: 'rule-listrik',
+      household_id: HOUSEHOLD_ID,
+      name: 'Listrik',
+      amount: '350000',
+      day_of_month: 10,
+      wallet_id: 'w-bca',
+      category_id: 'cat-dapur',
+      is_subscription: false,
+      remaining_count: null,
+      sort_order: 0,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+
+    function EarlyCloseHarness() {
+      const { setPendingEarlySalary } = useNavigation();
+      return (
+        <>
+          <button
+            type="button"
+            onClick={() =>
+              setPendingEarlySalary({
+                amount: 8_000_000n,
+                walletId: 'w-bca',
+                categoryId: 'cat-gaji',
+                note: 'Gaji awal',
+                paidBy: ADMIN_ID,
+              })
+            }
+          >
+            Set Early
+          </button>
+          <ClosePeriod
+            household={makeHousehold()}
+            currentUserId={ADMIN_ID}
+            early
+            db={db}
+            today="2026-12-22"
+          />
+        </>
+      );
+    }
+
+    render(
+      <ToastProvider position="above-nav">
+        <NavigationProvider>
+          <SheetProvider>
+            <div id="app-root" className="app">
+              <main className="view">
+                <EarlyCloseHarness />
+              </main>
+            </div>
+          </SheetProvider>
+        </NavigationProvider>
+      </ToastProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Set Early' }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Tandai dibayar' }),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tandai dibayar' }));
+    const payDialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(
+        within(payDialog).getByRole('button', { name: 'Tandai dibayar' }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      within(payDialog).getByRole('button', { name: 'Tandai dibayar' }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    const billTx = (await db.transactions.toArray()).find(
+      (t) => t.rule_id === 'rule-listrik',
+    );
+    expect(billTx?.occurred_on).toBe('2026-12-21');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cocokkan BCA' }));
+    const recDialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(
+        within(recDialog).getByLabelText('Saldo sebenarnya'),
+      ).toBeTruthy();
+    });
+    fireEvent.change(within(recDialog).getByLabelText('Saldo sebenarnya'), {
+      target: { value: '850.000' },
+    });
+    fireEvent.click(within(recDialog).getByRole('button', { name: 'Simpan' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    const bcaAfter = await db.wallets.get('w-bca');
+    expect(bcaAfter?.reconciled_on).toBe('2026-12-21');
+  });
 });

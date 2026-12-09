@@ -1,4 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { periodFor } from '../../src/lib/period';
+import { budgetFor } from '../../src/lib/plan';
+import { setBudget } from '../../src/plan/store';
 import {
   pendingCount,
   softDelete,
@@ -414,6 +417,141 @@ describe('two-device integration against local Supabase', () => {
       expect(husbandB?.hlc).toBe(wifeEditedB.hlc);
       expect(wifeB?.hlc).toBe(wifeEditedB.hlc);
     });
+
+    test('Stage 2a: husband writes goals, recurring_rules, budgets, split transaction, and period_closes -> wife pulls all intact', async () => {
+      const { husband, wife, householdId } = shared;
+
+      const wallet = await writeLocal(
+        husband.db,
+        'wallets',
+        makeWalletInput(householdId, {
+          name: 'BCA Stage 2a',
+          kind: 'bank',
+          opening_balance: '5000000',
+        }),
+      );
+      const savingsWallet = await writeLocal(
+        husband.db,
+        'wallets',
+        makeWalletInput(householdId, {
+          name: 'Tabungan Stage 2a',
+          kind: 'savings',
+          opening_balance: '2000000',
+        }),
+      );
+      const catDapur = await writeLocal(
+        husband.db,
+        'categories',
+        makeCategoryInput(householdId, { name: 'Dapur 2a' }),
+      );
+      const catAnak = await writeLocal(
+        husband.db,
+        'categories',
+        makeCategoryInput(householdId, { name: 'Anak 2a' }),
+      );
+      const goal = await writeLocal(husband.db, 'goals', {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        name: 'Dana darurat',
+        kind: 'emergency',
+        target_amount: null,
+        target_months: 6,
+        deadline: null,
+        monthly_contribution: '1600000',
+        opening_amount: '2000000',
+        sort_order: 0,
+        deleted_at: null,
+        created_at: new Date().toISOString(),
+      });
+      const rule = await writeLocal(husband.db, 'recurring_rules', {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        name: 'Listrik',
+        amount: '350000',
+        day_of_month: 10,
+        wallet_id: wallet.id,
+        category_id: catDapur.id,
+        is_subscription: false,
+        remaining_count: null,
+        sort_order: 0,
+        deleted_at: null,
+        created_at: new Date().toISOString(),
+      });
+      const budget = await writeLocal(husband.db, 'budgets', {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        category_id: catDapur.id,
+        period_start: '2026-11-25',
+        amount: '1800000',
+        deleted_at: null,
+        created_at: new Date().toISOString(),
+      });
+      const splitTx = await writeLocal(
+        husband.db,
+        'transactions',
+        makeTransactionInput(householdId, wallet.id, {
+          amount: '100000',
+          category_id: null,
+          note: 'Indomaret pecahan',
+          tags: ['mudik2027'],
+          splits: [
+            { category_id: catDapur.id, amount: '60000' },
+            { category_id: catAnak.id, amount: '40000' },
+          ],
+          goal_id: null,
+          rule_id: null,
+        }),
+      );
+      const closeRow = await writeLocal(husband.db, 'period_closes', {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        period_start: '2026-11-25',
+        leftover_moved: '450000',
+        goal_id: goal.id,
+        deleted_at: null,
+        created_at: new Date().toISOString(),
+      });
+
+      await husband.engine.syncNow();
+      expect(husband.statusStore.get().state).toBe('synced');
+      expect(await pendingCount(husband.db)).toBe(0);
+
+      await wife.engine.syncNow();
+      expect(wife.statusStore.get().state).toBe('synced');
+      expect(await pendingCount(wife.db)).toBe(0);
+
+      const wifeSavingsWallet = await wife.db.wallets.get(savingsWallet.id);
+      expect(wifeSavingsWallet?.kind).toBe('savings');
+      expect(wifeSavingsWallet?.opening_balance).toBe('2000000');
+
+      const wifeGoal = await wife.db.goals.get(goal.id);
+      expect(wifeGoal?.name).toBe('Dana darurat');
+      expect(wifeGoal?.monthly_contribution).toBe('1600000');
+      expect(wifeGoal?.opening_amount).toBe('2000000');
+
+      const wifeRule = await wife.db.recurring_rules.get(rule.id);
+      expect(wifeRule?.name).toBe('Listrik');
+      expect(wifeRule?.amount).toBe('350000');
+      expect(wifeRule?.day_of_month).toBe(10);
+      expect(wifeRule?.wallet_id).toBe(wallet.id);
+
+      const wifeBudget = await wife.db.budgets.get(budget.id);
+      expect(wifeBudget?.amount).toBe('1800000');
+      expect(wifeBudget?.period_start).toBe('2026-11-25');
+
+      const wifeSplitTx = await wife.db.transactions.get(splitTx.id);
+      expect(wifeSplitTx?.amount).toBe('100000');
+      expect(wifeSplitTx?.tags).toEqual(['mudik2027']);
+      expect(wifeSplitTx?.splits).toEqual([
+        { category_id: catDapur.id, amount: '60000' },
+        { category_id: catAnak.id, amount: '40000' },
+      ]);
+
+      const wifeClose = await wife.db.period_closes.get(closeRow.id);
+      expect(wifeClose?.period_start).toBe('2026-11-25');
+      expect(wifeClose?.leftover_moved).toBe('450000');
+      expect(wifeClose?.goal_id).toBe(goal.id);
+    });
   });
 
   test('wife offline while husband creates 1,200 transactions -> after reconnecting wife has 1,200 transactions (Fokus tinjauan 3)', async () => {
@@ -651,5 +789,98 @@ describe('two-device integration against local Supabase', () => {
     expect(walletCursor?.cursor).toBeGreaterThan(0);
     expect(categoryCursor?.cursor).toBeGreaterThan(0);
     expect(txCursor?.cursor).toBeGreaterThan(0);
+  });
+
+  test('Stage 2a: transaction with mismatched splits total is rejected by server and stays in local outbox', async () => {
+    const setup = await setupHousehold({ withOutsider: false });
+    registerCleanup(setup.cleanup);
+    const { husband, householdId } = setup;
+
+    const wallet = await writeLocal(
+      husband.db,
+      'wallets',
+      makeWalletInput(householdId, { name: 'Dompet Split Salah' }),
+    );
+    const catA = await writeLocal(
+      husband.db,
+      'categories',
+      makeCategoryInput(householdId, { name: 'Dapur Split' }),
+    );
+    const catB = await writeLocal(
+      husband.db,
+      'categories',
+      makeCategoryInput(householdId, { name: 'Anak Split' }),
+    );
+    await husband.engine.syncNow();
+    expect(await pendingCount(husband.db)).toBe(0);
+
+    const badTx = await writeLocal(
+      husband.db,
+      'transactions',
+      makeTransactionInput(householdId, wallet.id, {
+        amount: '100000',
+        category_id: null,
+        note: 'Pecahan salah total',
+        splits: [
+          { category_id: catA.id, amount: '60000' },
+          { category_id: catB.id, amount: '30000' },
+        ],
+      }),
+    );
+
+    await husband.engine.syncNow();
+
+    expect(husband.statusStore.get().state).toBe('error');
+    expect(await pendingCount(husband.db)).toBe(1);
+
+    const { data: serverRows, error: serverErr } = await husband.client
+      .from('transactions')
+      .select('id')
+      .eq('id', badTx.id);
+    expect(serverErr).toBeNull();
+    expect(serverRows).toHaveLength(0);
+  });
+
+  test('Stage 2a: both devices offline call setBudget on same category & period -> after reconnect both read highest HLC value', async () => {
+    const setup = await setupHousehold({ withOutsider: false });
+    registerCleanup(setup.cleanup);
+    const { husband, wife, householdId } = setup;
+
+    const jajan = await writeLocal(
+      husband.db,
+      'categories',
+      makeCategoryInput(householdId, { name: 'Jajan Konflik 2a' }),
+    );
+    await husband.engine.syncNow();
+    await wife.engine.syncNow();
+
+    const period = periodFor(25, '2026-12-08');
+
+    husband.setOffline(true);
+    wife.setOffline(true);
+
+    await setBudget(husband.db, householdId, jajan.id, period, 500_000n);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await setBudget(wife.db, householdId, jajan.id, period, 850_000n);
+
+    const husbandLocalRow = (await husband.db.budgets.toArray())[0];
+    const wifeLocalRow = (await wife.db.budgets.toArray())[0];
+    expect(wifeLocalRow!.hlc > husbandLocalRow!.hlc).toBe(true);
+
+    husband.setOffline(false);
+    wife.setOffline(false);
+
+    await husband.engine.syncNow();
+    await wife.engine.syncNow();
+    await husband.engine.syncNow();
+
+    expect(await pendingCount(husband.db)).toBe(0);
+    expect(await pendingCount(wife.db)).toBe(0);
+
+    const husbandBudgets = await husband.db.budgets.toArray();
+    const wifeBudgets = await wife.db.budgets.toArray();
+
+    expect(budgetFor(husbandBudgets, jajan.id, period.start)).toBe(850_000n);
+    expect(budgetFor(wifeBudgets, jajan.id, period.start)).toBe(850_000n);
   });
 });

@@ -6,10 +6,12 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { seedCategories } from '../../src/household/defaults';
 import {
   createHousehold,
+  setMemberIncome,
   updateHouseholdSetup,
 } from '../../src/household/household';
 import { addDays, todayIn } from '../../src/lib/dates';
 import { periodFor } from '../../src/lib/period';
+import { ensureSavings, saveRule, setBudget } from '../../src/plan/store';
 import { writeLocal } from '../../src/sync/local-write';
 import {
   createAdminClient,
@@ -134,7 +136,7 @@ async function signInAndCaptureState(
   }
 }
 
-test.describe.serial('Stage 1 visual, accessibility, and keyboard verification', () => {
+test.describe.serial('Stage 2a visual, accessibility, and keyboard verification', () => {
   const suffix = crypto.randomUUID().slice(0, 8);
   const password = `VisualPass-${suffix}!`;
 
@@ -173,7 +175,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
     );
     createdUserIds.push(mainPartnerUser.id);
 
-    // 1. Seed unfinished-setup household for Setup screen screenshots
+    // 1. Seed unfinished-setup household for 5-step Setup screen screenshots
     const setupDevice = await createDeviceForUser(setupUser, 'visual-setup');
     try {
       const setupHhId = await createHousehold(
@@ -186,7 +188,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
       await disposeDevice(setupDevice);
     }
 
-    // 2. Seed completed household with realistic Indonesian sample data
+    // 2. Seed completed household with Stage 2a data (payday = tomorrow so both ClosePeriod and EarlySalarySheet are reachable with zero writes)
     const mainDevice = await createDeviceForUser(mainAdminUser, 'visual-main');
     try {
       const mainHhId = await createHousehold(
@@ -205,28 +207,48 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
         throw new Error(`add_member failed: ${addErr.message}`);
       }
 
-      const { error: incomeErr } = await mainDevice.client.rpc(
-        'set_member_income',
+      await setMemberIncome(
+        mainDevice.client,
         {
-          p_household_id: mainHhId,
-          p_user_id: mainPartnerUser.id,
-          p_income_kind: 'irregular',
-          p_monthly_allowance: '1500000',
+          householdId: mainHhId,
+          userId: mainAdminUser.id,
+          incomeKind: 'fixed',
+          monthlyAllowance: null,
+          expectedIncome: 8_000_000n,
         },
+        mainDevice.db,
       );
-      if (incomeErr) {
-        throw new Error(`set_member_income failed: ${incomeErr.message}`);
-      }
+
+      await setMemberIncome(
+        mainDevice.client,
+        {
+          householdId: mainHhId,
+          userId: mainPartnerUser.id,
+          incomeKind: 'irregular',
+          monthlyAllowance: 1_500_000n,
+          expectedIncome: null,
+        },
+        mainDevice.db,
+      );
+
+      const today = todayIn('Asia/Jakarta');
+      const tomorrowPayday = Number(addDays(today, 1).slice(8, 10));
+      const todayDom = Number(today.slice(8, 10));
+      const period = periodFor(tomorrowPayday, today);
+      const prevDay = today > period.start ? addDays(today, -1) : today;
+      const baseMs = Date.now() - 120_000;
 
       await updateHouseholdSetup(
         mainDevice.client,
         mainHhId,
         {
-          payday: 25,
+          payday: tomorrowPayday,
           settings: {
             setupDone: true,
             savePct: 20,
+            windfallPct: 50,
             periodMode: 'payday',
+            leftoverAction: 'save',
           },
         },
         mainDevice.db,
@@ -245,12 +267,8 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
       const dapur = findCat('Dapur');
       const jajan = findCat('Jajan');
       const transport = findCat('Transportasi');
+      const anak = findCat('Anak');
       const gaji = findCat('Gaji');
-
-      const today = todayIn('Asia/Jakarta');
-      const period = periodFor(25, today);
-      const prevDay = today > period.start ? addDays(today, -1) : today;
-      const baseMs = Date.now() - 120_000;
 
       const bca = await writeLocal(
         mainDevice.db,
@@ -328,6 +346,42 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
         baseMs + 300,
       );
 
+      await ensureSavings(mainDevice.db, mainHhId, {
+        monthlyContribution: 1_900_000n,
+        openingAmount: 5_000_000n,
+      });
+
+      await setBudget(mainDevice.db, mainHhId, dapur.id, period, 1_500_000n);
+      await setBudget(mainDevice.db, mainHhId, jajan.id, period, 500_000n);
+      await setBudget(mainDevice.db, mainHhId, transport.id, period, 400_000n);
+      await setBudget(mainDevice.db, mainHhId, anak.id, period, 600_000n);
+
+      await saveRule(mainDevice.db, mainHhId, {
+        name: 'Listrik',
+        amount: 350_000n,
+        dayOfMonth: todayDom,
+        walletId: bca.id,
+        isSubscription: false,
+        remainingCount: null,
+      });
+      await saveRule(mainDevice.db, mainHhId, {
+        name: 'Cicilan HP',
+        amount: 450_000n,
+        dayOfMonth: Number(addDays(today, -3).slice(8, 10)),
+        walletId: bca.id,
+        isSubscription: false,
+        remainingCount: 5,
+      });
+      await saveRule(mainDevice.db, mainHhId, {
+        name: 'Netflix',
+        amount: 186_000n,
+        dayOfMonth: 5,
+        walletId: bca.id,
+        isSubscription: true,
+        remainingCount: null,
+      });
+
+      // Unallocated salary inside period -> triggers pending allocation notice so AllocSheet opens without writes
       await writeLocal(
         mainDevice.db,
         'transactions',
@@ -344,6 +398,9 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           note: 'Gaji bulan ini',
           tags: [],
           parent_id: null,
+          splits: null,
+          goal_id: null,
+          rule_id: null,
           deleted_at: null,
           created_at: new Date(baseMs + 1_000).toISOString(),
         },
@@ -366,6 +423,9 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           note: 'Tarik tunai',
           tags: [],
           parent_id: null,
+          splits: null,
+          goal_id: null,
+          rule_id: null,
           deleted_at: null,
           created_at: new Date(baseMs + 2_000).toISOString(),
         },
@@ -386,8 +446,11 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           category_id: jajan.id,
           paid_by: mainPartnerUser.id,
           note: 'Kopi dan jajanan',
-          tags: [],
+          tags: ['akhirpekan'],
           parent_id: null,
+          splits: null,
+          goal_id: null,
+          rule_id: null,
           deleted_at: null,
           created_at: new Date(baseMs + 3_000).toISOString(),
         },
@@ -410,6 +473,9 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           note: 'Bensin motor',
           tags: [],
           parent_id: null,
+          splits: null,
+          goal_id: null,
+          rule_id: null,
           deleted_at: null,
           created_at: new Date(baseMs + 4_000).toISOString(),
         },
@@ -427,11 +493,17 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           wallet_id: bca.id,
           to_wallet_id: null,
           amount: '145000',
-          category_id: dapur.id,
+          category_id: null,
           paid_by: mainPartnerUser.id,
           note: 'Belanja sayur dan lauk',
-          tags: [],
+          tags: ['bulanan'],
           parent_id: null,
+          splits: [
+            { category_id: dapur.id, amount: '100000' },
+            { category_id: anak.id, amount: '45000' },
+          ],
+          goal_id: null,
+          rule_id: null,
           deleted_at: null,
           created_at: new Date(baseMs + 5_000).toISOString(),
         },
@@ -448,13 +520,13 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
       browser,
       setupUser.email,
       setupUser.password,
-      'Langkah 1 dari 3',
+      'Langkah 1 dari 5',
     );
     mainStorageState = await signInAndCaptureState(
       browser,
       mainAdminUser.email,
       mainAdminUser.password,
-      'Uang keluar Rp228.000',
+      'Belanja sayur dan lauk',
     );
   });
 
@@ -471,10 +543,10 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
   });
 
   for (const combo of MATRIX) {
-    test(`all 7 views pass axe, overflow, dark hero, and screenshots at ${combo.label}`, async ({
+    test(`all Stage 1 + 2a screens and sheets pass axe, overflow, dark hero, and screenshots at ${combo.label}`, async ({
       browser,
     }) => {
-      test.setTimeout(120_000);
+      test.setTimeout(180_000);
 
       // 1. Login screen
       const loginContext = await browser.newContext({
@@ -501,7 +573,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
         await loginContext.close();
       }
 
-      // 2. Setup screen
+      // 2. Setup screen (5 steps)
       const setupContext = await browser.newContext({
         viewport: { width: combo.width, height: combo.height },
         colorScheme: combo.theme,
@@ -516,7 +588,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
         await expect(
           page.getByRole('heading', { name: 'Penyiapan awal', exact: true }),
         ).toBeVisible();
-        await expect(page.getByText(/Thaler dan Benartzi/)).toBeVisible();
+        await expect(page.getByText('Langkah 1 dari 5')).toBeVisible();
         await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
@@ -528,7 +600,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
         await setupContext.close();
       }
 
-      // 3-7. Home, History, Wallets, Settings, and RecordSheet
+      // 3-15. Authenticated screens & sheets
       const mainContext = await browser.newContext({
         viewport: { width: combo.width, height: combo.height },
         colorScheme: combo.theme,
@@ -543,12 +615,12 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
         await expect(
           page.getByRole('heading', { name: 'Pairwise', exact: true }),
         ).toBeVisible();
-        await expect(page.getByText('Uang keluar Rp228.000')).toBeVisible();
         await expect(page.getByText('Belanja sayur dan lauk')).toBeVisible();
         await expect(
           page.getByText(/^Tersinkron \d{2}\.\d{2}$/),
         ).toBeVisible();
 
+        // 3. Home (with Road, bill/pending/last-day notices, category bars)
         await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
@@ -557,7 +629,127 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           fullPage: true,
         });
 
-        // 4. History
+        const dialog = page.getByRole('dialog');
+
+        // 4. AllocSheet (from pending income notice)
+        await page
+          .getByRole('button', { name: 'Sisihkan sekarang', exact: true })
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect(
+          dialog.getByRole('heading', {
+            name: 'Sisihkan ke tabungan',
+            exact: true,
+          }),
+        ).toBeVisible();
+        await page.waitForTimeout(350);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'alloc-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // 5. PaySheet (from bill due notice)
+        await page
+          .locator('.notice')
+          .filter({ hasText: 'Listrik' })
+          .getByRole('button', { name: 'Sudah dibayar', exact: true })
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect(
+          dialog.getByRole('button', { name: 'Tandai dibayar', exact: true }),
+        ).toBeVisible();
+        await page.waitForTimeout(350);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'pay-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // 6. ClosePeriod screen (from last-day notice)
+        await page
+          .getByRole('button', { name: 'Tutup bulan', exact: true })
+          .click();
+        await expect(
+          page.getByRole('heading', { name: 'Tutup bulan', exact: true }),
+        ).toBeVisible();
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'close-period',
+          hasHero: true,
+          fullPage: true,
+        });
+        await page.getByRole('button', { name: 'Kembali', exact: true }).click();
+        await expect(
+          page.getByRole('heading', { name: 'Pairwise', exact: true }),
+        ).toBeVisible();
+
+        // 7. Plan screen (Rencana)
+        await page.getByRole('button', { name: 'Rencana', exact: true }).click();
+        await expect(
+          page.getByRole('heading', { name: 'Rencana', exact: true }),
+        ).toBeVisible();
+        await expect(page.getByText('Listrik')).toBeVisible();
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'plan',
+          hasHero: true,
+          fullPage: true,
+        });
+
+        // 8. BillSheet
+        await page
+          .getByRole('button', { name: 'Tambah tagihan', exact: true })
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect(dialog.locator('#bname')).toBeVisible();
+        await page.waitForTimeout(350);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'bill-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // 9. CategorySheet
+        await page
+          .locator('.view')
+          .getByRole('button', { name: /Dapur/ })
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect(
+          dialog.getByLabel('Rencana per periode', { exact: true }),
+        ).toBeVisible();
+        await page.waitForTimeout(350);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'category-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // Back to Home -> 10. History
+        await page.getByRole('button', { name: 'Beranda', exact: true }).click();
         await page.getByRole('button', { name: /Riwayat lengkap/ }).click();
         await expect(
           page.getByRole('heading', { name: 'Riwayat', exact: true }),
@@ -571,16 +763,14 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           fullPage: true,
         });
 
-        // Back to Beranda -> 5. Wallets
+        // Back to Beranda -> 11. Wallets
         await page.getByRole('button', { name: 'Kembali', exact: true }).click();
-        await expect(
-          page.getByRole('button', { name: /Dompet harian/ }),
-        ).toBeVisible();
         await page.getByRole('button', { name: /Dompet harian/ }).click();
         await expect(
           page.getByRole('heading', { name: 'Dompet', exact: true }),
         ).toBeVisible();
         await expect(page.getByText('BCA Kamu')).toBeVisible();
+        await expect(page.getByText('Disimpan terpisah')).toBeVisible();
         await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
@@ -589,16 +779,13 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           fullPage: true,
         });
 
-        // Back to Beranda -> 6. Settings (no .hero)
+        // Back to Beranda -> 12. Settings (no .hero, with Tabungan bawaan)
         await page.getByRole('button', { name: 'Kembali', exact: true }).click();
-        await expect(
-          page.getByRole('button', { name: 'Atur', exact: true }),
-        ).toBeVisible();
         await page.getByRole('button', { name: 'Atur', exact: true }).click();
         await expect(
           page.getByRole('heading', { name: 'Atur', exact: true }),
         ).toBeVisible();
-        await expect(page.getByText('Budi, admin')).toBeVisible();
+        await expect(page.getByText('Tabungan bawaan')).toBeVisible();
         await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
@@ -607,18 +794,14 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           fullPage: true,
         });
 
-        // Back to Beranda -> 7. RecordSheet open
+        // Back to Beranda -> 13. RecordSheet + 14. RecordSheet with splits & tags open
         await page.getByRole('button', { name: 'Kembali', exact: true }).click();
-        await expect(page.locator('#catatBtn')).toBeVisible();
         await page.locator('#catatBtn').click();
-
-        const dialog = page.getByRole('dialog');
         await expect(dialog).toBeVisible();
         await expect(
           dialog.getByRole('button', { name: 'Dapur', exact: true }),
         ).toBeVisible();
         await page.waitForTimeout(350);
-
         await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
@@ -628,6 +811,57 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           checkSheetOverflow: true,
         });
 
+        await dialog.getByLabel('Jumlah', { exact: true }).fill('412rb');
+        await dialog
+          .getByRole('button', {
+            name: 'Pecah ke beberapa kategori',
+            exact: true,
+          })
+          .click();
+        await dialog.locator('#sc0').selectOption({ label: 'Dapur' });
+        await dialog.locator('#sa0').fill('300rb');
+        await dialog.locator('#sc1').selectOption({ label: 'Anak' });
+        await dialog
+          .getByRole('button', { name: 'Tambah label', exact: true })
+          .click();
+        await page.waitForTimeout(200);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'record-split-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // 15. EarlySalarySheet (triggers without writing because payday is tomorrow, 1 day away)
+        await page.locator('#catatBtn').click();
+        await expect(dialog).toBeVisible();
+        await dialog
+          .getByRole('button', { name: 'Uang masuk', exact: true })
+          .click();
+        await dialog.getByLabel('Jumlah', { exact: true }).fill('8jt');
+        await dialog.getByRole('button', { name: 'Gaji', exact: true }).click();
+        await dialog
+          .getByRole('button', { name: 'Simpan', exact: true })
+          .click();
+        await expect(
+          dialog.getByRole('heading', {
+            name: 'Gaji ini untuk periode baru?',
+            exact: true,
+          }),
+        ).toBeVisible();
+        await page.waitForTimeout(350);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'early-salary-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
       } finally {
@@ -648,12 +882,12 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
 
     try {
       await page.goto('/');
-      await expect(page.getByText('Uang keluar Rp228.000')).toBeVisible();
+      await expect(page.getByText('Belanja sayur dan lauk')).toBeVisible();
       await expect(page.locator('#catatBtn')).toBeVisible();
 
       // Tab from document start until #catatBtn receives focus
       let reachedCatat = false;
-      for (let i = 0; i < 40; i += 1) {
+      for (let i = 0; i < 60; i += 1) {
         await page.keyboard.press('Tab');
         const activeId = await page.evaluate(
           () => document.activeElement?.id ?? '',
@@ -684,7 +918,10 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
         await page.keyboard.press('Tab');
         const isCatChip = await page.evaluate(() => {
           const el = document.activeElement;
-          if (!(el instanceof HTMLButtonElement) || !el.classList.contains('chip')) {
+          if (
+            !(el instanceof HTMLButtonElement) ||
+            !el.classList.contains('chip')
+          ) {
             return false;
           }
           const legend = el.closest('fieldset')?.querySelector('legend');
@@ -725,7 +962,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
       await page.keyboard.press('Enter');
       await expect(dialog).toBeHidden();
 
-      const toast = page.getByRole('status');
+      const toast = page.locator('.toast[role="status"]');
       await expect(toast).toBeVisible();
       await expect(toast).toContainText('Rp25.000');
 
@@ -740,6 +977,74 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
       await expect(page.locator('#catatBtn')).toBeFocused();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('keyboard-only flow on Rencana adds a bill via Tab + Enter and restores focus to Tambah tagihan', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 360, height: 800 },
+      colorScheme: 'light',
+      storageState: mainStorageState,
+    });
+    const page = await context.newPage();
+
+    try {
+      await page.goto('/');
+      await expect(page.getByText('Belanja sayur dan lauk')).toBeVisible();
+      await page.getByRole('button', { name: 'Rencana', exact: true }).click();
+      await expect(
+        page.getByRole('heading', { name: 'Rencana', exact: true }),
+      ).toBeVisible();
+
+      const addBillBtn = page.getByRole('button', {
+        name: 'Tambah tagihan',
+        exact: true,
+      });
+      await expect(addBillBtn).toBeVisible();
+
+      // Tab until "Tambah tagihan" receives focus
+      let reachedAddBill = false;
+      for (let i = 0; i < 40; i += 1) {
+        await page.keyboard.press('Tab');
+        const label = await page.evaluate(
+          () => document.activeElement?.textContent?.trim() ?? '',
+        );
+        if (label === 'Tambah tagihan') {
+          reachedAddBill = true;
+          break;
+        }
+      }
+      expect(reachedAddBill).toBe(true);
+      await expect(addBillBtn).toBeFocused();
+
+      // Enter opens BillSheet and focuses #bname
+      await page.keyboard.press('Enter');
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator('#bname')).toBeFocused();
+
+      await page.keyboard.type('Air PDAM');
+      await page.keyboard.press('Tab');
+      await expect(dialog.locator('#bamt')).toBeFocused();
+      await page.keyboard.type('120rb');
+      await page.keyboard.press('Tab');
+      await expect(dialog.locator('#bdom')).toBeFocused();
+      await page.keyboard.type('18');
+
+      // Press Enter inside form input to submit
+      await page.keyboard.press('Enter');
+      await expect(dialog).toBeHidden();
+
+      const toast = page.locator('.toast[role="status"]');
+      await expect(toast).toBeVisible();
+      await expect(toast).toContainText('Air PDAM');
+
+      // Focus returns to "Tambah tagihan" button
+      await expect(addBillBtn).toBeFocused();
     } finally {
       await context.close();
     }

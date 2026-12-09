@@ -1,5 +1,8 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { addDays, formatDateShort, todayIn } from '../../src/lib/dates';
+import { periodFor } from '../../src/lib/period';
+import { pace } from '../../src/lib/plan';
 import {
   createAdminClient,
   createTestUser,
@@ -59,6 +62,10 @@ test.describe.serial('two-browser household sync', () => {
   const password = `TestPass-${suffix}!`;
   const wifeEmail = `e2e-wife-${suffix}@example.com`;
   const wifePassword = `WifePass-${suffix}!`;
+  const today = todayIn('Asia/Jakarta');
+  // Keep today around day 9 of the period so pace() produces a deterministic out-of-plan date on any calendar day.
+  const rawPayday = Number(addDays(today, -8).slice(8, 10));
+  const setupPayday = Math.min(28, Math.max(1, rawPayday));
 
   let admin: SupabaseClient | null = null;
   let husbandUser: TestUser | null = null;
@@ -158,7 +165,10 @@ test.describe.serial('two-browser household sync', () => {
     await expect(
       husbandPage.getByRole('heading', { name: 'Penyiapan awal', exact: true }),
     ).toBeVisible();
-    await expect(husbandPage.getByText('Langkah 1 dari 3')).toBeVisible();
+    await expect(husbandPage.getByText('Langkah 1 dari 5')).toBeVisible();
+    await husbandPage
+      .getByLabel('Tanggal gajian', { exact: true })
+      .fill(String(setupPayday));
     await husbandPage
       .getByLabel('Gaji per bulan', { exact: true })
       .fill('8jt');
@@ -167,16 +177,33 @@ test.describe.serial('two-browser household sync', () => {
       .click();
 
     // Setup step 2: Dompet
-    await expect(husbandPage.getByText('Langkah 2 dari 3')).toBeVisible();
+    await expect(husbandPage.getByText('Langkah 2 dari 5')).toBeVisible();
     await expect(husbandPage.locator('#su-an-0')).toBeVisible();
-    await husbandPage.locator('#su-ab-0').fill('1jt');
-    await husbandPage.locator('#su-ab-1').fill('300rb');
+    await husbandPage.locator('#su-ab-0').fill('2jt');
+    await husbandPage.locator('#su-ab-1').fill('500rb');
     await husbandPage
       .getByRole('button', { name: 'Lanjut', exact: true })
       .click();
 
-    // Setup step 3: Tabungan
-    await expect(husbandPage.getByText('Langkah 3 dari 3')).toBeVisible();
+    // Setup step 3: Tagihan rutin (skip)
+    await expect(husbandPage.getByText('Langkah 3 dari 5')).toBeVisible();
+    await husbandPage
+      .getByRole('button', {
+        name: 'Tidak ada tagihan? Lewati langkah ini.',
+        exact: true,
+      })
+      .click();
+
+    // Setup step 4: Rencana belanja
+    await expect(husbandPage.getByText('Langkah 4 dari 5')).toBeVisible();
+    await husbandPage.getByLabel('Dapur', { exact: true }).fill('300rb');
+    await husbandPage.getByLabel('Jajan', { exact: true }).fill('100rb');
+    await husbandPage
+      .getByRole('button', { name: 'Lanjut', exact: true })
+      .click();
+
+    // Setup step 5: Tabungan
+    await expect(husbandPage.getByText('Langkah 5 dari 5')).toBeVisible();
     await husbandPage
       .getByRole('button', { name: 'Mulai pakai Pairwise', exact: true })
       .click();
@@ -184,7 +211,9 @@ test.describe.serial('two-browser household sync', () => {
     await expect(
       husbandPage.getByRole('heading', { name: 'Pairwise', exact: true }),
     ).toBeVisible();
-    await expect(husbandPage.getByText('Uang keluar Rp0')).toBeVisible();
+    await expect(
+      husbandPage.getByText('Belum ada uang keluar periode ini.'),
+    ).toBeVisible();
     await expect(
       husbandPage.getByText(/^Tersinkron \d{2}\.\d{2}$/),
     ).toBeVisible();
@@ -220,7 +249,9 @@ test.describe.serial('two-browser household sync', () => {
     await husbandPage
       .getByRole('button', { name: 'Beranda', exact: true })
       .click();
-    await expect(husbandPage.getByText('Uang keluar Rp0')).toBeVisible();
+    await expect(
+      husbandPage.getByText('Belum ada uang keluar periode ini.'),
+    ).toBeVisible();
 
     // Wife signs in on second browser and arrives on Beranda
     const wifeRealtimeReady = watchRealtimeSubscription(wifePage);
@@ -236,7 +267,9 @@ test.describe.serial('two-browser household sync', () => {
     await expect(
       wifePage.getByRole('heading', { name: 'Pairwise', exact: true }),
     ).toBeVisible();
-    await expect(wifePage.getByText('Uang keluar Rp0')).toBeVisible();
+    await expect(
+      wifePage.getByText('Belum ada uang keluar periode ini.'),
+    ).toBeVisible();
     await expect(
       wifePage.getByText('2 dompet, bisa dipakai belanja'),
     ).toBeVisible();
@@ -262,15 +295,11 @@ test.describe.serial('two-browser household sync', () => {
     await dialog.getByRole('button', { name: 'Simpan', exact: true }).click();
 
     await expect(dialog).toBeHidden();
-    await expect(husbandPage.getByText('Uang keluar Rp25.000')).toBeVisible();
     await expect(
       husbandPage.locator('.view').getByRole('button', { name: /bakso/ }),
     ).toContainText('Rp25.000');
 
     // Wife receives it via realtime on Beranda
-    await expect(wifePage.getByText('Uang keluar Rp25.000')).toBeVisible({
-      timeout: 10_000,
-    });
     const wifeHomeRow = wifePage
       .locator('.view')
       .getByRole('button', { name: /bakso/ });
@@ -282,6 +311,7 @@ test.describe.serial('two-browser household sync', () => {
     await expect(
       wifePage.getByRole('heading', { name: 'Riwayat', exact: true }),
     ).toBeVisible();
+    await expect(wifePage.getByText('Uang keluar Rp25.000')).toBeVisible();
     const wifeHistoryRow = wifePage
       .locator('.view')
       .getByRole('button', { name: /bakso/ });
@@ -289,7 +319,9 @@ test.describe.serial('two-browser household sync', () => {
     await expect(wifeHistoryRow).toContainText('Rp25.000');
 
     await wifePage.getByRole('button', { name: 'Kembali', exact: true }).click();
-    await expect(wifePage.getByText('Uang keluar Rp25.000')).toBeVisible();
+    await expect(
+      wifePage.getByRole('heading', { name: 'Pairwise', exact: true }),
+    ).toBeVisible();
   });
 
   test('wife goes offline, records "sayur 18rb" -> shows local/offline; goes online -> admin sees it within 10s', async () => {
@@ -321,7 +353,6 @@ test.describe.serial('two-browser household sync', () => {
     await expect(wifeSayurRow).toContainText('Rp18.000');
     await expect(wifeSayurRow).toContainText('belum terkirim');
     await expect(wifePage.getByText(/Offline, \d+ menunggu/)).toBeVisible();
-    await expect(wifePage.getByText('Uang keluar Rp43.000')).toBeVisible();
 
     await wifeContext!.setOffline(false);
 
@@ -337,9 +368,6 @@ test.describe.serial('two-browser household sync', () => {
       .getByRole('button', { name: /sayur/ });
     await expect(adminSayurRow).toBeVisible({ timeout: 10_000 });
     await expect(adminSayurRow).toContainText('Rp18.000');
-    await expect(husbandPage.getByText('Uang keluar Rp43.000')).toBeVisible({
-      timeout: 10_000,
-    });
   });
 
   test('wife deletes transaction then clicks "Batalkan" on undo toast -> remains visible in both browsers', async () => {
@@ -372,14 +400,81 @@ test.describe.serial('two-browser household sync', () => {
       .getByRole('button', { name: /sayur/ });
     await expect(wifeSayurRow).toBeVisible();
     await expect(wifeSayurRow).toContainText('Rp18.000');
-    await expect(wifePage.getByText('Uang keluar Rp43.000')).toBeVisible();
 
     const adminSayurRow = husbandPage
       .locator('.view')
       .getByRole('button', { name: /sayur/ });
     await expect(adminSayurRow).toBeVisible({ timeout: 10_000 });
     await expect(adminSayurRow).toContainText('Rp18.000');
-    await expect(husbandPage.getByText('Uang keluar Rp43.000')).toBeVisible({
+  });
+
+  test('husband edits a category budget in Rencana -> wife sees out-of-plan date update on Beranda', async () => {
+    const period = periodFor(setupPayday, today);
+    const beforePace = pace({
+      period,
+      today,
+      varSpent: 243_000n,
+      paidBills: 0n,
+      unpaidBills: 0n,
+      planTotal: 400_000n,
+    });
+    const afterPace = pace({
+      period,
+      today,
+      varSpent: 243_000n,
+      paidBills: 0n,
+      unpaidBills: 0n,
+      planTotal: 700_000n,
+    });
+    expect(beforePace.outDate).not.toBeNull();
+    expect(afterPace.outDate).not.toBeNull();
+    expect(afterPace.outDate).not.toBe(beforePace.outDate);
+
+    // Record 200rb expense so pace runs out early in the period
+    await husbandPage.locator('#catatBtn').click();
+    const recordDialog = husbandPage.getByRole('dialog');
+    await expect(recordDialog).toBeVisible();
+    await recordDialog.getByLabel('Jumlah', { exact: true }).fill('200rb');
+    await recordDialog
+      .getByRole('button', { name: 'Dapur', exact: true })
+      .click();
+    await recordDialog.locator('#catat-note').fill('stok bulanan');
+    await recordDialog
+      .getByRole('button', { name: 'Simpan', exact: true })
+      .click();
+    await expect(recordDialog).toBeHidden();
+
+    const expectedBefore = `Rencana belanja habis ${formatDateShort(beforePace.outDate!)}.`;
+    const expectedAfter = `Rencana belanja habis ${formatDateShort(afterPace.outDate!)}.`;
+
+    await expect(wifePage.locator('#headline')).toHaveText(expectedBefore, {
+      timeout: 10_000,
+    });
+
+    // Husband switches to Rencana and increases Jajan budget from 100rb to 400rb
+    await husbandPage
+      .getByRole('button', { name: 'Rencana', exact: true })
+      .click();
+    await expect(
+      husbandPage.getByRole('heading', { name: 'Rencana', exact: true }),
+    ).toBeVisible();
+
+    await husbandPage
+      .locator('.view')
+      .getByRole('button', { name: /Jajan/ })
+      .click();
+    const catDialog = husbandPage.getByRole('dialog');
+    await expect(catDialog).toBeVisible();
+    await catDialog
+      .getByLabel('Rencana per periode', { exact: true })
+      .fill('400rb');
+    await catDialog
+      .getByRole('button', { name: 'Simpan perubahan', exact: true })
+      .click();
+    await expect(catDialog).toBeHidden();
+
+    // Wife sees the updated out-of-plan date on Beranda via Realtime
+    await expect(wifePage.locator('#headline')).toHaveText(expectedAfter, {
       timeout: 10_000,
     });
   });

@@ -19,8 +19,22 @@ const mocks = vi.hoisted(() => ({
   listMembers: vi.fn(),
   createMember: vi.fn(),
   resetMemberPassword: vi.fn(),
+  updateHouseholdSetup: vi.fn(),
   signOut: vi.fn(),
   getAppDatabase: vi.fn(),
+}));
+
+vi.mock('../../src/household/household', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../src/household/household')>();
+  return {
+    ...actual,
+    updateHouseholdSetup: mocks.updateHouseholdSetup,
+  };
+});
+
+vi.mock('../../src/lib/supabase', () => ({
+  getSupabase: () => ({}),
 }));
 
 vi.mock('../../src/household/members', () => ({
@@ -172,6 +186,7 @@ beforeEach(() => {
     userId: 'user-3',
   });
   mocks.resetMemberPassword.mockReset().mockResolvedValue({ ok: true });
+  mocks.updateHouseholdSetup.mockReset().mockResolvedValue(undefined);
   mocks.signOut.mockReset().mockResolvedValue({ ok: true });
   window.localStorage.clear();
   delete document.documentElement.dataset.theme;
@@ -222,7 +237,12 @@ describe('Settings (Atur)', () => {
     const headings = Array.from(container.querySelectorAll('.pad h2')).map(
       (el) => el.textContent,
     );
-    expect(headings).toEqual(['Rumah tangga', 'Tampilan', 'Data']);
+    expect(headings).toEqual([
+      'Rumah tangga',
+      'Tabungan bawaan',
+      'Tampilan',
+      'Data',
+    ]);
 
     expect(screen.getByText('Budi, admin')).toBeTruthy();
     expect(screen.getByText('Budi, admin').closest('button')).toBeNull();
@@ -345,7 +365,7 @@ describe('Settings (Atur)', () => {
     });
     expect(onHouseholdUpdated).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Ibu')).toBeTruthy();
-    expect(screen.getByRole('status').textContent).toContain(
+    expect(document.querySelector('.toast[role="status"]')?.textContent).toContain(
       'Akun Ibu dibuat. Berikan email dan kata sandi sementara langsung ke orangnya, jangan lewat grup chat.',
     );
   });
@@ -425,7 +445,7 @@ describe('Settings (Atur)', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
-    expect(screen.getByRole('status').textContent).toContain(
+    expect(document.querySelector('.toast[role="status"]')?.textContent).toContain(
       'Kata sandi Rina diatur ulang. Berikan kata sandi sementara langsung ke Rina.',
     );
   });
@@ -737,5 +757,160 @@ describe('Settings (Atur)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('nav-state').textContent).toBe('home:');
     });
+  });
+
+  test('admin edits routine and windfall saving shares with 5% steppers and persists via updateHouseholdSetup', async () => {
+    const onHouseholdUpdated = vi.fn();
+    renderSettings({ onHouseholdUpdated });
+
+    const routineGroup = screen.getByRole('group', {
+      name: 'Porsi dari uang masuk rutin',
+    });
+    const windfallGroup = screen.getByRole('group', {
+      name: 'Porsi dari uang tak terduga',
+    });
+
+    expect(within(routineGroup).getByText('20%')).toBeTruthy();
+    expect(within(windfallGroup).getByText('50%')).toBeTruthy();
+
+    fireEvent.click(
+      within(routineGroup).getByRole('button', {
+        name: 'Tambah Porsi dari uang masuk rutin 5%',
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.updateHouseholdSetup).toHaveBeenCalledWith(
+        expect.anything(),
+        HOUSEHOLD_ID,
+        { settings: { savePct: 25 } },
+        db,
+      );
+      expect(onHouseholdUpdated).toHaveBeenCalledTimes(1);
+    });
+    expect(within(routineGroup).getByText('25%')).toBeTruthy();
+
+    fireEvent.click(
+      within(windfallGroup).getByRole('button', {
+        name: 'Kurangi Porsi dari uang tak terduga 5%',
+      }),
+    );
+
+    await waitFor(() => {
+      expect(mocks.updateHouseholdSetup).toHaveBeenLastCalledWith(
+        expect.anything(),
+        HOUSEHOLD_ID,
+        { settings: { windfallPct: 45 } },
+        db,
+      );
+      expect(onHouseholdUpdated).toHaveBeenCalledTimes(2);
+    });
+    expect(within(windfallGroup).getByText('45%')).toBeTruthy();
+  });
+
+  test('clamps routine share to 5-50% and windfall share to 5-100%, and reverts on error', async () => {
+    const { rerender } = renderSettings({
+      household: makeHousehold({
+        settings: {
+          setupDone: true,
+          savePct: 50,
+          windfallPct: 100,
+          periodMode: 'payday',
+          leftoverAction: 'save',
+        },
+      }),
+    });
+
+    const routinePlus = screen.getByRole('button', {
+      name: 'Tambah Porsi dari uang masuk rutin 5%',
+    }) as HTMLButtonElement;
+    const windfallPlus = screen.getByRole('button', {
+      name: 'Tambah Porsi dari uang tak terduga 5%',
+    }) as HTMLButtonElement;
+    expect(routinePlus.disabled).toBe(true);
+    expect(windfallPlus.disabled).toBe(true);
+
+    mocks.updateHouseholdSetup.mockRejectedValueOnce(new Error('network fail'));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Kurangi Porsi dari uang masuk rutin 5%',
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('50%')).toBeTruthy();
+      const toastText =
+        document.querySelector('.toast[role="status"]')?.textContent ?? '';
+      expect(toastText.length).toBeGreaterThan(0);
+      expect(toastText).not.toMatch(/network fail|supabase/i);
+    });
+
+    rerender(
+      <ToastProvider position="above-nav">
+        <NavigationProvider>
+          <SheetProvider>
+            <div id="app-root" className="app">
+              <main className="view">
+                <Settings
+                  household={makeHousehold({
+                    settings: {
+                      setupDone: true,
+                      savePct: 5,
+                      windfallPct: 5,
+                      periodMode: 'payday',
+                      leftoverAction: 'save',
+                    },
+                  })}
+                  currentUserId={ADMIN_ID}
+                  userEmail="budi@contoh.id"
+                  db={db}
+                  syncStore={syncStore}
+                  onSignedOut={vi.fn()}
+                />
+              </main>
+            </div>
+            <NavProbe />
+          </SheetProvider>
+        </NavigationProvider>
+      </ToastProvider>,
+    );
+
+    expect(
+      (
+        screen.getByRole('button', {
+          name: 'Kurangi Porsi dari uang masuk rutin 5%',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+    expect(
+      (
+        screen.getByRole('button', {
+          name: 'Kurangi Porsi dari uang tak terduga 5%',
+        }) as HTMLButtonElement
+      ).disabled,
+    ).toBe(true);
+  });
+
+  test('non-admin member sees plain text for default saving shares without steppers', async () => {
+    const memberHousehold = makeHousehold({ role: 'member' });
+    mocks.listMembers.mockResolvedValueOnce(memberHousehold.members);
+
+    renderSettings({
+      household: memberHousehold,
+      currentUserId: PARTNER_ID,
+      userEmail: 'rina@contoh.id',
+    });
+
+    expect(
+      screen.getByText(
+        'Porsi dari uang masuk rutin 20%. Porsi dari uang tak terduga 50%. Hanya admin yang bisa mengubahnya.',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByRole('group', { name: 'Porsi dari uang masuk rutin' }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole('group', { name: 'Porsi dari uang tak terduga' }),
+    ).toBeNull();
   });
 });

@@ -5,10 +5,15 @@ import { isStandalone, useInstallPrompt } from '../app/install';
 import { useNavigation } from '../app/navigation';
 import { getAppDatabase } from '../auth/session';
 import type { AppDatabase } from '../db/database';
-import type { Household, HouseholdMember } from '../household/household';
+import {
+  updateHouseholdSetup,
+  type Household,
+  type HouseholdMember,
+} from '../household/household';
 import { listMembers } from '../household/members';
 import { formatTime } from '../lib/dates';
 import { formatRupiah } from '../lib/money';
+import { getSupabase } from '../lib/supabase';
 import { InstallSheet } from '../sheets/InstallSheet';
 import {
   LogoutConfirmSheet,
@@ -27,6 +32,7 @@ import {
   Row,
   SegmentedControl,
   useSheet,
+  useToast,
   type SegmentedOption,
 } from '../ui/primitives';
 import { useThemePref, type ThemePref } from '../ui/theme';
@@ -46,6 +52,11 @@ const THEME_OPTIONS: ReadonlyArray<SegmentedOption<ThemePref>> = [
   { value: 'light', label: 'Terang' },
   { value: 'dark', label: 'Gelap' },
 ];
+
+const MIN_SAVE_PCT = 5;
+const MAX_SAVE_PCT = 50;
+const MIN_WINDFALL_PCT = 5;
+const MAX_WINDFALL_PCT = 100;
 
 function safeFormatTime(iso: string, timeZone: string): string | null {
   try {
@@ -86,10 +97,35 @@ export function Settings({
   const activeDb = db ?? getAppDatabase();
   const { back } = useNavigation();
   const { openSheet, closeSheet } = useSheet();
+  const { say } = useToast();
   const [themePref, setThemePref] = useThemePref();
   const connection = useConnection(syncStore);
   const syncStatus = useSyncStatus(syncStore);
   useInstallPrompt();
+
+  const [shareOverride, setShareOverride] = useState<{
+    sourceSavePct: number;
+    sourceWindfallPct: number;
+    savePct: number;
+    windfallPct: number;
+  } | null>(null);
+  const [savingPct, setSavingPct] = useState(false);
+  const savingPctRef = useRef(false);
+  const routineMinusRef = useRef<HTMLButtonElement | null>(null);
+  const routinePlusRef = useRef<HTMLButtonElement | null>(null);
+  const windfallMinusRef = useRef<HTMLButtonElement | null>(null);
+  const windfallPlusRef = useRef<HTMLButtonElement | null>(null);
+
+  const hasMatchingOverride =
+    shareOverride !== null &&
+    shareOverride.sourceSavePct === household.settings.savePct &&
+    shareOverride.sourceWindfallPct === household.settings.windfallPct;
+  const savePct = hasMatchingOverride
+    ? shareOverride.savePct
+    : household.settings.savePct;
+  const windfallPct = hasMatchingOverride
+    ? shareOverride.windfallPct
+    : household.settings.windfallPct;
 
   const [refreshed, setRefreshed] = useState<{
     householdId: string;
@@ -201,6 +237,76 @@ export function Settings({
     }
   }
 
+  async function handleStepShare(
+    key: 'savePct' | 'windfallPct',
+    delta: number,
+  ) {
+    if (!isAdmin || savingPctRef.current) {
+      return;
+    }
+
+    const isRoutine = key === 'savePct';
+    const current = isRoutine ? savePct : windfallPct;
+    const min = isRoutine ? MIN_SAVE_PCT : MIN_WINDFALL_PCT;
+    const max = isRoutine ? MAX_SAVE_PCT : MAX_WINDFALL_PCT;
+    const next = Math.max(min, Math.min(max, current + delta));
+    if (next === current) {
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      say('Perlu internet untuk mengubah porsi tabungan.');
+      return;
+    }
+
+    savingPctRef.current = true;
+    setSavingPct(true);
+    const prevSavePct = savePct;
+    const prevWindfallPct = windfallPct;
+    const sourceSavePct = household.settings.savePct;
+    const sourceWindfallPct = household.settings.windfallPct;
+    setShareOverride({
+      sourceSavePct,
+      sourceWindfallPct,
+      savePct: isRoutine ? next : prevSavePct,
+      windfallPct: isRoutine ? prevWindfallPct : next,
+    });
+
+    if (next <= min) {
+      (isRoutine ? routinePlusRef : windfallPlusRef).current?.focus();
+    } else if (next >= max) {
+      (isRoutine ? routineMinusRef : windfallMinusRef).current?.focus();
+    }
+
+    try {
+      const client = getSupabase();
+      await updateHouseholdSetup(
+        client,
+        household.id,
+        {
+          settings: isRoutine ? { savePct: next } : { windfallPct: next },
+        },
+        activeDb,
+      );
+      await onHouseholdUpdated?.();
+    } catch {
+      if (mountedRef.current) {
+        setShareOverride({
+          sourceSavePct,
+          sourceWindfallPct,
+          savePct: prevSavePct,
+          windfallPct: prevWindfallPct,
+        });
+        say('Porsi tabungan belum tersimpan. Coba lagi sebentar lagi.');
+      }
+    } finally {
+      savingPctRef.current = false;
+      if (mountedRef.current) {
+        setSavingPct(false);
+      }
+    }
+  }
+
   return (
     <>
       <header className="topbar">
@@ -308,6 +414,89 @@ export function Settings({
               </button>
             </div>
           ) : null}
+        </div>
+
+        <div className="section">
+          <h2>Tabungan bawaan</h2>
+          {isAdmin ? (
+            <Card>
+              <div className="row num">
+                <span className="lft full">
+                  <span className="name" id="spL">
+                    Porsi dari uang masuk rutin
+                  </span>
+                  <span className="meta">
+                    Disarankan 20%. Kalau berat, mulai 10% dan naikkan 2% setiap
+                    gaji naik.
+                  </span>
+                </span>
+                <span
+                  className="full stepper"
+                  role="group"
+                  aria-labelledby="spL"
+                >
+                  <button
+                    ref={routineMinusRef}
+                    type="button"
+                    aria-label="Kurangi Porsi dari uang masuk rutin 5%"
+                    disabled={savePct <= MIN_SAVE_PCT || savingPct}
+                    onClick={() => void handleStepShare('savePct', -5)}
+                  >
+                    −
+                  </button>
+                  <output aria-live="polite">{savePct}%</output>
+                  <button
+                    ref={routinePlusRef}
+                    type="button"
+                    aria-label="Tambah Porsi dari uang masuk rutin 5%"
+                    disabled={savePct >= MAX_SAVE_PCT || savingPct}
+                    onClick={() => void handleStepShare('savePct', 5)}
+                  >
+                    +
+                  </button>
+                </span>
+              </div>
+              <div className="row num">
+                <span className="lft full">
+                  <span className="name" id="wpL">
+                    Porsi dari uang tak terduga
+                  </span>
+                  <span className="meta">THR, bonus, dan hadiah.</span>
+                </span>
+                <span
+                  className="full stepper"
+                  role="group"
+                  aria-labelledby="wpL"
+                >
+                  <button
+                    ref={windfallMinusRef}
+                    type="button"
+                    aria-label="Kurangi Porsi dari uang tak terduga 5%"
+                    disabled={windfallPct <= MIN_WINDFALL_PCT || savingPct}
+                    onClick={() => void handleStepShare('windfallPct', -5)}
+                  >
+                    −
+                  </button>
+                  <output aria-live="polite">{windfallPct}%</output>
+                  <button
+                    ref={windfallPlusRef}
+                    type="button"
+                    aria-label="Tambah Porsi dari uang tak terduga 5%"
+                    disabled={windfallPct >= MAX_WINDFALL_PCT || savingPct}
+                    onClick={() => void handleStepShare('windfallPct', 5)}
+                  >
+                    +
+                  </button>
+                </span>
+              </div>
+            </Card>
+          ) : (
+            <Card className="p">
+              <p className="plain">
+                {`Porsi dari uang masuk rutin ${savePct}%. Porsi dari uang tak terduga ${windfallPct}%. Hanya admin yang bisa mengubahnya.`}
+              </p>
+            </Card>
+          )}
         </div>
 
         <div className="section">

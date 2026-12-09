@@ -69,6 +69,10 @@ export function isDailyWallet(w: WalletRow): boolean {
   return w.kind === 'cash' || w.kind === 'bank' || w.kind === 'ewallet';
 }
 
+export function isSavingsWallet(w: WalletRow): boolean {
+  return w.kind === 'savings';
+}
+
 export function isMovableWallet(w: WalletRow): boolean {
   return isDailyWallet(w) || w.kind === 'holding';
 }

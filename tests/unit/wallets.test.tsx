@@ -13,6 +13,8 @@ import { createDatabase, type AppDatabase } from '../../src/db/database';
 import type { Household } from '../../src/household/household';
 import {
   inPeriod,
+  isDailyWallet,
+  isSavingsWallet,
   spentInPeriod,
   walletBalance,
 } from '../../src/lib/ledger';
@@ -1097,5 +1099,74 @@ describe('Wallets screen and sheets', () => {
       category_id: unexpectedCat.id,
       wallet_id: tunai.id,
     });
+  });
+
+  test('renders savings wallet inside Disimpan terpisah with goal count and navigates to save tab', async () => {
+    await seedWalletsAndCategories(db);
+    const savingsWallet = await writeLocal(db, 'wallets', {
+      id: 'w-savings',
+      household_id: HOUSEHOLD_ID,
+      name: 'Tabungan',
+      kind: 'savings',
+      owner_user_id: null,
+      currency: 'IDR',
+      opening_balance: '3000000',
+      reconciled_on: null,
+      sort_order: 2,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-1',
+      household_id: HOUSEHOLD_ID,
+      name: 'Dana darurat',
+      kind: 'emergency',
+      target_amount: null,
+      target_months: 6,
+      deadline: null,
+      monthly_contribution: '1000000',
+      opening_amount: '2000000',
+      sort_order: 0,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-2',
+      household_id: HOUSEHOLD_ID,
+      name: 'Sekolah anak',
+      kind: 'regular',
+      target_amount: '5000000',
+      target_months: null,
+      deadline: '2027-06-01',
+      monthly_contribution: '500000',
+      opening_amount: '1000000',
+      sort_order: 1,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+
+    expect(isSavingsWallet(savingsWallet)).toBe(true);
+    expect(isDailyWallet(savingsWallet)).toBe(false);
+
+    renderWalletsScreen();
+    await waitFor(() => {
+      expect(screen.getByText('Rp1.100.000 siap pakai')).toBeTruthy();
+    });
+
+    const separateHeading = screen.getByRole('heading', {
+      level: 2,
+      name: 'Disimpan terpisah',
+    });
+    const separateSection = separateHeading.closest('.section') as HTMLElement;
+    expect(within(separateSection).getByText('Tabungan')).toBeTruthy();
+    expect(within(separateSection).getByText('Rp3.000.000')).toBeTruthy();
+    expect(
+      within(separateSection).getByText('Dibagi ke 2 tujuan tabungan'),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      within(separateSection).getByRole('button', { name: /Tabungan/ }),
+    );
+    expect(screen.getByTestId('nav-probe').textContent).toBe('save::');
   });
 });

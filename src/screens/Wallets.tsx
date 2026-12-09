@@ -5,7 +5,12 @@ import { getAppDatabase } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import type { Household } from '../household/household';
 import { formatDateShort, todayIn, type LocalDate } from '../lib/dates';
-import { isDailyWallet, sortWallets, walletBalance } from '../lib/ledger';
+import {
+  isDailyWallet,
+  isSavingsWallet,
+  sortWallets,
+  walletBalance,
+} from '../lib/ledger';
 import { formatRupiah } from '../lib/money';
 import { resolvePeriod } from '../lib/period';
 import { ReconcileSheet } from '../sheets/ReconcileSheet';
@@ -27,6 +32,7 @@ type WalletsQueryResult =
       wallets: WalletRow[];
       transactions: TransactionRow[];
       closes: LocalDate[];
+      goalCount: number;
     }
   | { status: 'error' };
 
@@ -55,34 +61,41 @@ export function Wallets({
   today,
 }: WalletsProps) {
   const activeDb = db ?? getAppDatabase();
-  const { back, push } = useNavigation();
+  const { back, goTab, push } = useNavigation();
   const { openSheet, closeSheet } = useSheet();
 
   const queryResult = useLiveQuery(
     async (): Promise<WalletsQueryResult> => {
       try {
-        const [wallets, transactions, periodCloses] = await Promise.all([
-          activeDb.wallets
-            .where('household_id')
-            .equals(household.id)
-            .filter((w) => w.deleted_at === null)
-            .toArray(),
-          activeDb.transactions
-            .where('household_id')
-            .equals(household.id)
-            .filter((t) => t.deleted_at === null)
-            .toArray(),
-          activeDb.period_closes
-            .where('household_id')
-            .equals(household.id)
-            .filter((pc) => pc.deleted_at === null)
-            .toArray(),
-        ]);
+        const [wallets, transactions, periodCloses, goalCount] =
+          await Promise.all([
+            activeDb.wallets
+              .where('household_id')
+              .equals(household.id)
+              .filter((w) => w.deleted_at === null)
+              .toArray(),
+            activeDb.transactions
+              .where('household_id')
+              .equals(household.id)
+              .filter((t) => t.deleted_at === null)
+              .toArray(),
+            activeDb.period_closes
+              .where('household_id')
+              .equals(household.id)
+              .filter((pc) => pc.deleted_at === null)
+              .toArray(),
+            activeDb.goals
+              .where('household_id')
+              .equals(household.id)
+              .filter((g) => g.deleted_at === null)
+              .count(),
+          ]);
         return {
           status: 'ready',
           wallets: sortWallets(wallets),
           transactions,
           closes: periodCloses.map((pc) => pc.period_start),
+          goalCount,
         };
       } catch {
         return { status: 'error' };
@@ -118,10 +131,11 @@ export function Wallets({
     () => wallets.filter(isDailyWallet),
     [wallets],
   );
-  const holdingWallets = useMemo(
-    () => wallets.filter((w) => w.kind === 'holding'),
+  const separateWallets = useMemo(
+    () => wallets.filter((w) => isSavingsWallet(w) || w.kind === 'holding'),
     [wallets],
   );
+  const goalCount = isReady ? queryResult.goalCount : 0;
   const dailyTotal = useMemo(
     () =>
       dailyWallets.reduce(
@@ -243,36 +257,51 @@ export function Wallets({
               </Card>
             </div>
 
-            {holdingWallets.length > 0 ? (
+            {separateWallets.length > 0 ? (
               <div className="section">
                 <h2>Disimpan terpisah</h2>
                 <Card>
-                  {holdingWallets.map((wallet) => (
-                    <Row
-                      key={wallet.id}
-                      title={wallet.name}
-                      right={formatRupiah(walletBalance(wallet, transactions))}
-                      meta={resolveHoldingMeta(
-                        wallet,
-                        household,
-                        currentUserId,
-                      )}
-                      restoreKey={`wallet-${wallet.id}`}
-                      onClick={(event) =>
-                        openSheet(
-                          <WalletSheet
-                            mode={{ edit: wallet }}
-                            household={household}
-                            userId={currentUserId}
-                            db={activeDb}
-                            today={currentToday}
-                            onClose={closeSheet}
-                          />,
-                          event.currentTarget,
-                        )
-                      }
-                    />
-                  ))}
+                  {separateWallets.map((wallet) =>
+                    isSavingsWallet(wallet) ? (
+                      <Row
+                        key={wallet.id}
+                        title={wallet.name}
+                        right={formatRupiah(
+                          walletBalance(wallet, transactions),
+                        )}
+                        meta={`Dibagi ke ${goalCount} tujuan tabungan`}
+                        restoreKey={`wallet-${wallet.id}`}
+                        onClick={() => goTab('save')}
+                      />
+                    ) : (
+                      <Row
+                        key={wallet.id}
+                        title={wallet.name}
+                        right={formatRupiah(
+                          walletBalance(wallet, transactions),
+                        )}
+                        meta={resolveHoldingMeta(
+                          wallet,
+                          household,
+                          currentUserId,
+                        )}
+                        restoreKey={`wallet-${wallet.id}`}
+                        onClick={(event) =>
+                          openSheet(
+                            <WalletSheet
+                              mode={{ edit: wallet }}
+                              household={household}
+                              userId={currentUserId}
+                              db={activeDb}
+                              today={currentToday}
+                              onClose={closeSheet}
+                            />,
+                            event.currentTarget,
+                          )
+                        }
+                      />
+                    ),
+                  )}
                 </Card>
               </div>
             ) : null}

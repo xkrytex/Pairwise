@@ -8,6 +8,7 @@ export type RowProps = {
   title: ReactNode;
   meta?: ReactNode;
   right?: ReactNode;
+  rightMeta?: ReactNode;
   rightTone?: RowRightTone;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   extra?: ReactNode;
@@ -20,6 +21,7 @@ export function Row({
   title,
   meta,
   right,
+  rightMeta,
   rightTone = 'default',
   onClick,
   extra,
@@ -28,6 +30,8 @@ export function Row({
   className,
 }: RowProps) {
   const hasRight = right !== undefined && right !== null && right !== false;
+  const hasRightMeta =
+    rightMeta !== undefined && rightMeta !== null && rightMeta !== false;
   const toneClass =
     rightTone === 'warn'
       ? 'warn'
@@ -38,9 +42,16 @@ export function Row({
           : undefined;
 
   const rightContent =
-    hasRight || onClick ? (
+    hasRight || hasRightMeta || onClick ? (
       <span className="rgt">
-        {hasRight ? (
+        {hasRightMeta ? (
+          <span>
+            {hasRight ? (
+              <span className={cx('amt', 'num', toneClass)}>{right}</span>
+            ) : null}
+            <span className="stat">{rightMeta}</span>
+          </span>
+        ) : hasRight ? (
           <span className={cx('amt', 'num', toneClass)}>{right}</span>
         ) : null}
         {onClick ? (

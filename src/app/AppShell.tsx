@@ -2,6 +2,7 @@ import { useContext } from 'react';
 import type { Household } from '../household/household';
 import { History } from '../screens/History';
 import { Home } from '../screens/Home';
+import { Plan } from '../screens/Plan';
 import { Settings } from '../screens/Settings';
 import { Wallets } from '../screens/Wallets';
 import { RecordSheet } from '../sheets/RecordSheet';
@@ -84,11 +85,11 @@ function AppShellContent({
 
     if (state.tab === 'plan') {
       return (
-        <Hero title="Rencana" onSettings={() => push('settings')}>
-          <p className="lead">
-            Rencana belanja per kategori hadir di pembaruan berikutnya.
-          </p>
-        </Hero>
+        <Plan
+          household={household}
+          currentUserId={currentUserId}
+          onHouseholdUpdated={onHouseholdUpdated}
+        />
       );
     }
 

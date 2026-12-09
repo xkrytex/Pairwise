@@ -49,8 +49,8 @@
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--ink); font-family: 'Golos Text', system-ui, sans-serif; font-size: 1rem; line-height: 1.5; -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; color: inherit; }
-a[href], button:not(:disabled), select:not(:disabled), summary, label[for], .radio, [role="button"]:not([aria-disabled="true"]), [role="tab"]:not([aria-disabled="true"]), [role="switch"]:not([aria-disabled="true"]), input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled) { cursor: pointer; }
-button:disabled, select:disabled, input:disabled, [aria-disabled="true"] { cursor: not-allowed; }
+a[href], button:not(:disabled), select:not(:disabled), summary, label[for], .radio:has(input:not(:disabled)), [role="button"]:not([aria-disabled="true"]), [role="tab"]:not([aria-disabled="true"]), [role="switch"]:not([aria-disabled="true"]), input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled) { cursor: pointer; }
+button:disabled, select:disabled, input:disabled, .radio:has(input:disabled), [aria-disabled="true"] { cursor: not-allowed; }
 :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .num { font-variant-numeric: tabular-nums; }
 p, .meta, .cstat, dt { text-wrap: pretty; }
@@ -197,8 +197,10 @@ h1, h2, .headline, .big { text-wrap: balance; }
 .fact .fact-t { font-weight: 800; font-size: 1.125rem; line-height: 1.3; color: var(--fact-hook); margin-bottom: .5rem; }
 .fact .fact-s { margin-top: .625rem; font-size: .8125rem; color: var(--fact-muted); }
 .danger-link { border: 0; background: none; color: var(--red); font-weight: 700; min-height: 2.75rem; padding: .5rem 0; text-decoration: underline; text-underline-offset: 3px; }
+.stack-act { display: grid; gap: .625rem; margin-top: 1rem; }
 .btn-row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
 .btn-row > * { flex: 1 1 0; }
+.notice .btn-row > * { flex: 1 1 auto; width: auto; padding-left: 1rem; padding-right: 1rem; }
 
 /* full-width stepper: same shape everywhere so rows line up */
 .stepper { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem; align-items: center; gap: .5rem; margin-top: .5rem; }

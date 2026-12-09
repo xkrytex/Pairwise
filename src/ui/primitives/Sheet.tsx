@@ -519,6 +519,7 @@ export type ConfirmProps = {
   title: string;
   titleId?: string;
   body: ReactNode;
+  children?: ReactNode;
   confirmLabel: string;
   onConfirm: () => void;
   onCancel?: () => void;
@@ -529,6 +530,7 @@ export function Confirm({
   title,
   titleId = SHEET_TITLE_ID,
   body,
+  children,
   confirmLabel,
   onConfirm,
   onCancel,
@@ -542,6 +544,7 @@ export function Confirm({
     <>
       <h2 id={titleId}>{title}</h2>
       <p className="plain">{body}</p>
+      {children}
       <div className="sheet-act" style={{ marginTop: '.75rem' }}>
         <button type="button" className="secondary" onClick={handleCancel}>
           Batal

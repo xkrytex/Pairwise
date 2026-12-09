@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   loadCachedHousehold: vi.fn(),
   createHousehold: vi.fn(),
   updateHouseholdSetup: vi.fn(),
+  setMemberIncome: vi.fn(),
   createMember: vi.fn(),
   resetMemberPassword: vi.fn(),
   listMembers: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock('../../src/household/household', () => ({
   loadCachedHousehold: mocks.loadCachedHousehold,
   createHousehold: mocks.createHousehold,
   updateHouseholdSetup: mocks.updateHouseholdSetup,
+  setMemberIncome: mocks.setMemberIncome,
 }));
 
 vi.mock('../../src/household/members', () => ({
@@ -138,6 +140,7 @@ beforeEach(() => {
   mocks.loadCachedHousehold.mockReset().mockResolvedValue(null);
   mocks.createHousehold.mockReset().mockResolvedValue('hh-1');
   mocks.updateHouseholdSetup.mockReset().mockResolvedValue(undefined);
+  mocks.setMemberIncome.mockReset().mockResolvedValue(undefined);
   mocks.createMember.mockReset().mockResolvedValue({
     ok: true,
     userId: 'user-2',
@@ -673,13 +676,12 @@ describe('App', () => {
     expect(appRoot?.contains(toast)).toBe(false);
     expect(appRoot?.contains(sheet)).toBe(false);
 
-    // Stage 1 placeholder tabs show exact titles and sentences.
+    // Rencana renders Plan screen; stage 1 placeholders remain for Tabungan and Laporan.
     fireEvent.click(screen.getByRole('button', { name: 'Rencana' }));
-    expect(
-      screen.getByText(
-        'Rencana belanja per kategori hadir di pembaruan berikutnya.',
-      ),
-    ).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Rencana' })).toBeTruthy();
+      expect(screen.getByText('Tagihan bulanan')).toBeTruthy();
+    });
     expect(screen.getByRole('button', { name: 'Rencana' }).getAttribute('aria-current')).toBe('page');
     expect(document.title).toBe('Rencana · Pairwise');
 

@@ -10,13 +10,24 @@ import {
 } from 'react';
 
 export type Tab = 'home' | 'plan' | 'save' | 'report';
-export type StackScreen = 'history' | 'wallets' | 'settings';
+export type StackScreen = 'history' | 'wallets' | 'settings' | 'close';
 export type NavState = { tab: Tab; stack: StackScreen[] };
 export type NavParams = Record<string, string>;
+
+export type PendingEarlySalary = {
+  amount: bigint;
+  walletId: string;
+  categoryId: string;
+  note: string | null;
+  paidBy: string;
+};
 
 export type NavigationContextValue = {
   state: NavState;
   params: NavParams;
+  pendingEarlySalary: PendingEarlySalary | null;
+  setPendingEarlySalary: (pending: PendingEarlySalary | null) => void;
+  clearPendingEarlySalary: () => void;
   goTab: (tab: Tab) => void;
   push: (screen: StackScreen, params?: NavParams) => void;
   back: () => void;
@@ -38,6 +49,7 @@ type NavModel = {
 type NavStoreSnapshot = {
   state: NavState;
   params: NavParams;
+  pendingEarlySalary: PendingEarlySalary | null;
   navVersion: number;
 };
 
@@ -60,6 +72,7 @@ const STACK_TITLES: Record<StackScreen, string> = {
   history: 'Riwayat',
   wallets: 'Dompet',
   settings: 'Atur',
+  close: 'Tutup bulan',
 };
 
 function isTab(value: unknown): value is Tab {
@@ -72,7 +85,12 @@ function isTab(value: unknown): value is Tab {
 }
 
 function isStackScreen(value: unknown): value is StackScreen {
-  return value === 'history' || value === 'wallets' || value === 'settings';
+  return (
+    value === 'history' ||
+    value === 'wallets' ||
+    value === 'settings' ||
+    value === 'close'
+  );
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -186,7 +204,11 @@ function isSameModel(a: NavModel, b: NavModel): boolean {
   return true;
 }
 
-function buildSnapshot(model: NavModel, navVersion: number): NavStoreSnapshot {
+function buildSnapshot(
+  model: NavModel,
+  pendingEarlySalary: PendingEarlySalary | null,
+  navVersion: number,
+): NavStoreSnapshot {
   const top = model.entries[model.entries.length - 1];
   return {
     state: {
@@ -194,23 +216,35 @@ function buildSnapshot(model: NavModel, navVersion: number): NavStoreSnapshot {
       stack: model.entries.map((entry) => entry.screen),
     },
     params: top?.params ?? {},
+    pendingEarlySalary,
     navVersion,
   };
 }
 
+function topScreen(model: NavModel): StackScreen | null {
+  return model.entries[model.entries.length - 1]?.screen ?? null;
+}
+
 function createNavController(initialTab: Tab) {
   let model: NavModel = { tab: initialTab, entries: [], seq: 0, rootSeq: 0 };
+  let pendingEarlySalary: PendingEarlySalary | null = null;
   let navVersion = 0;
   let seqCounter = 0;
   let minValidSeq = 0;
   const pendingBackSeqs: number[] = [];
-  let snapshot: NavStoreSnapshot = buildSnapshot(model, navVersion);
+  let snapshot: NavStoreSnapshot = buildSnapshot(
+    model,
+    pendingEarlySalary,
+    navVersion,
+  );
   const listeners = new Set<() => void>();
 
-  const emit = (nextModel: NavModel) => {
+  const emit = (nextModel: NavModel, bumpNavVersion = true) => {
     model = nextModel;
-    navVersion += 1;
-    snapshot = buildSnapshot(model, navVersion);
+    if (bumpNavVersion) {
+      navVersion += 1;
+    }
+    snapshot = buildSnapshot(model, pendingEarlySalary, navVersion);
     for (const listener of Array.from(listeners)) {
       listener();
     }
@@ -225,9 +259,23 @@ function createNavController(initialTab: Tab) {
 
   const getSnapshot = () => snapshot;
 
+  const setPendingEarlySalary = (pending: PendingEarlySalary | null) => {
+    pendingEarlySalary = pending;
+    emit(model, false);
+  };
+
+  const clearPendingEarlySalary = () => {
+    if (pendingEarlySalary === null) {
+      return;
+    }
+    pendingEarlySalary = null;
+    emit(model, false);
+  };
+
   const goTab = (tab: Tab) => {
     const seq = ++seqCounter;
     minValidSeq = seq;
+    pendingEarlySalary = null;
     const next: NavModel = { tab, entries: [], seq, rootSeq: seq };
     emit(next);
     window.history.replaceState({ pairwiseNav: toHistoryPayload(next) }, '');
@@ -236,6 +284,12 @@ function createNavController(initialTab: Tab) {
   const push = (screen: StackScreen, params?: NavParams) => {
     const seq = ++seqCounter;
     const cloned = cloneParams(params);
+    if (
+      (topScreen(model) === 'close' && screen !== 'close') ||
+      (screen === 'close' && cloned?.early !== '1')
+    ) {
+      pendingEarlySalary = null;
+    }
     const entry: NavEntry = cloned
       ? { screen, params: cloned, seq }
       : { screen, seq };
@@ -272,6 +326,9 @@ function createNavController(initialTab: Tab) {
       seq: targetSeq,
       rootSeq: model.rootSeq,
     };
+    if (topScreen(model) === 'close' && topScreen(next) !== 'close') {
+      pendingEarlySalary = null;
+    }
     pendingBackSeqs.push(targetSeq);
     emit(next);
     window.history.back();
@@ -321,6 +378,9 @@ function createNavController(initialTab: Tab) {
             '',
           );
           if (!isSameModel(rootModel, model)) {
+            if (topScreen(model) === 'close') {
+              pendingEarlySalary = null;
+            }
             emit(rootModel);
           }
           return;
@@ -331,6 +391,9 @@ function createNavController(initialTab: Tab) {
         return;
       }
 
+      if (topScreen(model) === 'close' && topScreen(parsed.model) !== 'close') {
+        pendingEarlySalary = null;
+      }
       emit(parsed.model);
     };
 
@@ -344,6 +407,8 @@ function createNavController(initialTab: Tab) {
   return {
     subscribe,
     getSnapshot,
+    setPendingEarlySalary,
+    clearPendingEarlySalary,
     goTab,
     push,
     back,
@@ -392,18 +457,28 @@ export function NavigationProvider({
     document.documentElement.scrollTop = 0;
 
     const titleEl = document.querySelector<HTMLElement>('.screen-title');
-    titleEl?.focus({ preventScroll: true });
-  }, [snapshot]);
+    if (titleEl && !titleEl.closest('[inert]')) {
+      titleEl.focus({ preventScroll: true });
+    }
+  }, [snapshot.state, snapshot.navVersion]);
 
   const value = useMemo<NavigationContextValue>(
     () => ({
       state: snapshot.state,
       params: snapshot.params,
+      pendingEarlySalary: snapshot.pendingEarlySalary,
+      setPendingEarlySalary: controller.setPendingEarlySalary,
+      clearPendingEarlySalary: controller.clearPendingEarlySalary,
       goTab: controller.goTab,
       push: controller.push,
       back: controller.back,
     }),
-    [snapshot.state, snapshot.params, controller],
+    [
+      snapshot.state,
+      snapshot.params,
+      snapshot.pendingEarlySalary,
+      controller,
+    ],
   );
 
   return createElement(NavigationContext.Provider, { value }, children);

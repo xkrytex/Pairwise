@@ -159,6 +159,7 @@ export type ReconcileSheetProps = {
   db?: AppDatabase;
   today?: LocalDate;
   defaultWalletId?: string;
+  initialWalletId?: string;
   onClose: () => void;
 };
 
@@ -171,12 +172,18 @@ type ReconcileQueryData =
     }
   | { status: 'error' };
 
-export function ReconcileSheet({
+export function ReconcileSheet(props: ReconcileSheetProps) {
+  const walletKey = props.initialWalletId ?? props.defaultWalletId ?? 'default';
+  return <ReconcileSheetContent key={walletKey} {...props} />;
+}
+
+function ReconcileSheetContent({
   household,
   userId,
   db,
   today,
   defaultWalletId,
+  initialWalletId,
   onClose,
 }: ReconcileSheetProps) {
   const activeDb = db ?? getAppDatabase();
@@ -184,7 +191,7 @@ export function ReconcileSheet({
   const currentToday = today ?? todayIn(household.timezone);
 
   const [pickedWalletId, setPickedWalletId] = useState<string | null>(
-    defaultWalletId ?? null,
+    initialWalletId ?? defaultWalletId ?? null,
   );
   const [actualInput, setActualInput] = useState('');
   const [reason, setReason] = useState<'forgot' | 'fix' | null>(null);

@@ -1,5 +1,6 @@
 import { useContext } from 'react';
 import type { Household } from '../household/household';
+import { ClosePeriod } from '../screens/ClosePeriod';
 import { History } from '../screens/History';
 import { Home } from '../screens/Home';
 import { Plan } from '../screens/Plan';
@@ -79,6 +80,16 @@ function AppShellContent({
           userEmail={userEmail}
           onHouseholdUpdated={onHouseholdUpdated}
           onSignedOut={onSignedOut}
+        />
+      );
+    }
+
+    if (topStack === 'close') {
+      return (
+        <ClosePeriod
+          early={params.early === '1'}
+          household={household}
+          currentUserId={currentUserId}
         />
       );
     }

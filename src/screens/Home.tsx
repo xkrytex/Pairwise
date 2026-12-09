@@ -31,7 +31,7 @@ import {
   type TxContext,
 } from '../lib/ledger';
 import { formatRupiah } from '../lib/money';
-import { dayIndex, periodFor } from '../lib/period';
+import { dayIndex, resolvePeriod } from '../lib/period';
 import { billReminders, salaryReminder } from '../lib/reminders';
 import { usePlanData, type PlanRuleItem } from '../plan/usePlan';
 import { openAllocSheet } from '../sheets/AllocSheet';
@@ -161,7 +161,7 @@ export function Home({
   const currentNowMs = resolvedNow.getTime();
   const currentToday = today ?? todayIn(household.timezone, resolvedNow);
   const fallbackPeriod = useMemo(
-    () => periodFor(household.payday, currentToday),
+    () => resolvePeriod(household.payday, [], currentToday),
     [household.payday, currentToday],
   );
   const planData = usePlanData(household, currentToday, activeDb);
@@ -819,7 +819,7 @@ export function Home({
                   if (onOpenClosePeriod) {
                     onOpenClosePeriod();
                   } else {
-                    say('Tutup bulan hadir di pembaruan berikutnya.');
+                    push('close');
                   }
                 }}
               >

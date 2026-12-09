@@ -9,11 +9,12 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getAppDatabase, notifySyncWrite } from '../auth/session';
 import type { AppDatabase } from '../db/database';
+import { normalizeCategoryName } from '../household/defaults';
 import type { Household } from '../household/household';
 import { formatDateLong, todayIn, type LocalDate } from '../lib/dates';
 import { isDailyWallet } from '../lib/ledger';
 import { formatRupiah, parseRupiah } from '../lib/money';
-import { resolvePeriod } from '../lib/period';
+import { earlySalaryDays, periodFor, resolvePeriod } from '../lib/period';
 import { budgetFor } from '../lib/plan';
 import {
   getLastWalletId,
@@ -51,6 +52,9 @@ import {
   useToast,
 } from '../ui/primitives';
 import { openAllocSheet } from './AllocSheet';
+import { openEarlySalarySheet } from './EarlySalarySheet';
+
+const SALARY_CATEGORY_KEY = normalizeCategoryName('Gaji');
 
 export type RecordSheetProps = {
   mode: 'new' | { edit: TransactionRow };
@@ -922,6 +926,46 @@ export function RecordSheet({
           : partsToSave !== null
             ? 'Belanja beberapa kategori'
             : null;
+
+      if (
+        !isEdit &&
+        kind === 'income' &&
+        occurredOn === currentToday &&
+        selectedCategory &&
+        normalizeCategoryName(selectedCategory.name) === SALARY_CATEGORY_KEY
+      ) {
+        const periodCloses = await activeDb.period_closes
+          .where('household_id')
+          .equals(household.id)
+          .filter((row) => row.deleted_at === null)
+          .toArray();
+        const closes = periodCloses.map((row) => row.period_start);
+        const period = resolvePeriod(household.payday, closes, currentToday);
+        const basePeriod = periodFor(household.payday, currentToday);
+        const days = earlySalaryDays(currentToday, period);
+        if (days !== null && period.start === basePeriod.start) {
+          if (mountedRef.current) {
+            openEarlySalarySheet({
+              openSheet,
+              closeSheet: onClose,
+              pending: {
+                amount: parsedAmount,
+                walletId: walletIdToSave,
+                categoryId: categoryIdToSave!,
+                note: noteToSave,
+                paidBy: userId,
+              },
+              nextPayday: period.nextPayday,
+              days,
+              household,
+              currentUserId: userId,
+              db: activeDb,
+              today: currentToday,
+            });
+          }
+          return;
+        }
+      }
 
       const savedTx = await writeLocal(activeDb, 'transactions', {
         id: editTx?.id ?? crypto.randomUUID(),

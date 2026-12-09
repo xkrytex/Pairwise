@@ -7,7 +7,7 @@ import type { Household } from '../household/household';
 import { formatDateShort, todayIn, type LocalDate } from '../lib/dates';
 import { isDailyWallet, sortWallets, walletBalance } from '../lib/ledger';
 import { formatRupiah } from '../lib/money';
-import { periodFor } from '../lib/period';
+import { resolvePeriod } from '../lib/period';
 import { ReconcileSheet } from '../sheets/ReconcileSheet';
 import { TransferSheet } from '../sheets/TransferSheet';
 import { WalletSheet } from '../sheets/WalletSheet';
@@ -26,6 +26,7 @@ type WalletsQueryResult =
       status: 'ready';
       wallets: WalletRow[];
       transactions: TransactionRow[];
+      closes: LocalDate[];
     }
   | { status: 'error' };
 
@@ -60,7 +61,7 @@ export function Wallets({
   const queryResult = useLiveQuery(
     async (): Promise<WalletsQueryResult> => {
       try {
-        const [wallets, transactions] = await Promise.all([
+        const [wallets, transactions, periodCloses] = await Promise.all([
           activeDb.wallets
             .where('household_id')
             .equals(household.id)
@@ -71,11 +72,17 @@ export function Wallets({
             .equals(household.id)
             .filter((t) => t.deleted_at === null)
             .toArray(),
+          activeDb.period_closes
+            .where('household_id')
+            .equals(household.id)
+            .filter((pc) => pc.deleted_at === null)
+            .toArray(),
         ]);
         return {
           status: 'ready',
           wallets: sortWallets(wallets),
           transactions,
+          closes: periodCloses.map((pc) => pc.period_start),
         };
       } catch {
         return { status: 'error' };
@@ -84,15 +91,19 @@ export function Wallets({
     [activeDb, household.id],
   );
 
-  const currentToday = today ?? todayIn(household.timezone);
-  const period = useMemo(
-    () => periodFor(household.payday, currentToday),
-    [household.payday, currentToday],
-  );
-
   const isLoading = queryResult === undefined;
   const isReady = queryResult?.status === 'ready';
   const isError = queryResult?.status === 'error';
+
+  const closes = useMemo(
+    () => (isReady ? queryResult.closes : []),
+    [isReady, queryResult],
+  );
+  const currentToday = today ?? todayIn(household.timezone);
+  const period = useMemo(
+    () => resolvePeriod(household.payday, closes, currentToday),
+    [household.payday, closes, currentToday],
+  );
 
   const wallets = useMemo(
     () => (isReady ? queryResult.wallets : []),

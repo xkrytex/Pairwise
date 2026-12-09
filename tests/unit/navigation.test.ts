@@ -107,6 +107,7 @@ describe('useNavigation', () => {
       history: 'Riwayat · Pairwise',
       wallets: 'Dompet · Pairwise',
       settings: 'Atur · Pairwise',
+      close: 'Tutup bulan · Pairwise',
     };
 
     function ScreenHarness() {
@@ -162,6 +163,11 @@ describe('useNavigation', () => {
           ),
           createElement(
             'button',
+            { type: 'button', onClick: () => push('close') },
+            'Ke Tutup bulan',
+          ),
+          createElement(
+            'button',
             { type: 'button', onClick: () => back() },
             'Kembali',
           ),
@@ -195,6 +201,9 @@ describe('useNavigation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Ke Atur' }));
     expect(document.title).toBe(titles.settings);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ke Tutup bulan' }));
+    expect(document.title).toBe(titles.close);
 
     fireEvent.click(screen.getByRole('button', { name: 'Ke Beranda' }));
     expect(document.title).toBe(titles.home);

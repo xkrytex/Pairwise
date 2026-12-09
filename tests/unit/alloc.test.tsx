@@ -1359,7 +1359,8 @@ describe('AllocSheet', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
+      expect(screen.getByText('Rencana belanja belum diisi')).toBeTruthy();
+      expect(screen.getByText('Gaji')).toBeTruthy();
     });
     expect(screen.queryByText(/belum disisihkan/)).toBeNull();
   });

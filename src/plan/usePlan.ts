@@ -293,10 +293,9 @@ export function computePlanData(input: ComputePlanInput): PlanData {
     .sort(compareTxNewest);
 
   let pendingIncome: PendingIncome | null = null;
-  const newestIncome = unallocatedIncomes[0];
-  if (newestIncome) {
-    const category = newestIncome.category_id
-      ? categoryMap.get(newestIncome.category_id)
+  for (const candidate of unallocatedIncomes) {
+    const category = candidate.category_id
+      ? categoryMap.get(candidate.category_id)
       : undefined;
     const windfall =
       category !== undefined &&
@@ -305,7 +304,7 @@ export function computePlanData(input: ComputePlanInput): PlanData {
     const pct = windfall
       ? household.settings.windfallPct
       : household.settings.savePct;
-    const txAmount = toAmount(newestIncome.amount);
+    const txAmount = toAmount(candidate.amount);
     const pctBigInt = BigInt(Math.round(pct));
     const saveAmount =
       txAmount <= 0n || pctBigInt <= 0n
@@ -313,10 +312,11 @@ export function computePlanData(input: ComputePlanInput): PlanData {
         : (txAmount * pctBigInt + 50n) / 100n;
     if (saveAmount > 0n) {
       pendingIncome = {
-        tx: newestIncome,
+        tx: candidate,
         saveAmount,
         windfall,
       };
+      break;
     }
   }
 

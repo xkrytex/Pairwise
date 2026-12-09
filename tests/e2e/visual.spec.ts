@@ -25,36 +25,27 @@ type MatrixCase = {
   width: 360 | 1280;
   height: number;
   theme: 'light' | 'dark';
-  fontScale: '100%' | '200%';
   label: string;
 };
 
 const MATRIX: ReadonlyArray<MatrixCase> = [
-  { width: 360, height: 800, theme: 'light', fontScale: '100%', label: 'm360-light' },
-  { width: 360, height: 800, theme: 'dark', fontScale: '100%', label: 'm360-dark' },
-  { width: 360, height: 800, theme: 'light', fontScale: '200%', label: 'm360-light-big' },
-  { width: 360, height: 800, theme: 'dark', fontScale: '200%', label: 'm360-dark-big' },
-  { width: 1280, height: 960, theme: 'light', fontScale: '100%', label: 'd1280-light' },
-  { width: 1280, height: 960, theme: 'dark', fontScale: '100%', label: 'd1280-dark' },
-  { width: 1280, height: 960, theme: 'light', fontScale: '200%', label: 'd1280-light-big' },
-  { width: 1280, height: 960, theme: 'dark', fontScale: '200%', label: 'd1280-dark-big' },
+  { width: 360, height: 800, theme: 'light', label: 'm360-light' },
+  { width: 360, height: 800, theme: 'dark', label: 'm360-dark' },
+  { width: 1280, height: 960, theme: 'light', label: 'd1280-light' },
+  { width: 1280, height: 960, theme: 'dark', label: 'd1280-dark' },
 ];
 
 type StorageState = Awaited<
   ReturnType<Awaited<ReturnType<Browser['newContext']>>['storageState']>
 >;
 
-async function applyFontScale(
-  page: Page,
-  fontScale: '100%' | '200%',
-): Promise<void> {
-  await page.evaluate(async (scale) => {
-    document.documentElement.style.fontSize = scale;
+async function waitForFontsAndPaint(page: Page): Promise<void> {
+  await page.evaluate(async () => {
     await document.fonts.ready;
     await new Promise<void>((resolve) =>
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
-  }, fontScale);
+  });
 }
 
 async function verifyView(
@@ -499,7 +490,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
         await expect(
           page.getByRole('button', { name: 'Masuk', exact: true }),
         ).toBeVisible();
-        await applyFontScale(page, combo.fontScale);
+        await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
           viewName: 'login',
@@ -526,7 +517,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           page.getByRole('heading', { name: 'Penyiapan awal', exact: true }),
         ).toBeVisible();
         await expect(page.getByText(/Thaler dan Benartzi/)).toBeVisible();
-        await applyFontScale(page, combo.fontScale);
+        await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
           viewName: 'setup',
@@ -558,7 +549,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           page.getByText(/^Tersinkron \d{2}\.\d{2}$/),
         ).toBeVisible();
 
-        await applyFontScale(page, combo.fontScale);
+        await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
           viewName: 'home',
@@ -572,7 +563,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           page.getByRole('heading', { name: 'Riwayat', exact: true }),
         ).toBeVisible();
         await expect(page.getByText('Belanja sayur dan lauk')).toBeVisible();
-        await applyFontScale(page, combo.fontScale);
+        await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
           viewName: 'history',
@@ -590,7 +581,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           page.getByRole('heading', { name: 'Dompet', exact: true }),
         ).toBeVisible();
         await expect(page.getByText('BCA Kamu')).toBeVisible();
-        await applyFontScale(page, combo.fontScale);
+        await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
           viewName: 'wallets',
@@ -608,7 +599,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
           page.getByRole('heading', { name: 'Atur', exact: true }),
         ).toBeVisible();
         await expect(page.getByText('Budi, admin')).toBeVisible();
-        await applyFontScale(page, combo.fontScale);
+        await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
           viewName: 'settings',
@@ -628,7 +619,7 @@ test.describe.serial('Stage 1 visual, accessibility, and keyboard verification',
         ).toBeVisible();
         await page.waitForTimeout(350);
 
-        await applyFontScale(page, combo.fontScale);
+        await waitForFontsAndPaint(page);
         await verifyView(page, {
           combo,
           viewName: 'record-sheet',

@@ -75,98 +75,133 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
 let db: AppDatabase;
 let syncStore: SyncStatusStore;
 
-async function seedStandardHousehold(database: AppDatabase) {
+async function seedStandardHousehold(database: AppDatabase, nowMs?: number) {
   const wallets: WalletRow[] = [
-    await writeLocal(database, 'wallets', {
-      id: 'w-bca',
-      household_id: HOUSEHOLD_ID,
-      name: 'BCA',
-      kind: 'bank',
-      owner_user_id: null,
-      currency: 'IDR',
-      opening_balance: '1000000',
-      reconciled_on: null,
-      sort_order: 0,
-      deleted_at: null,
-      created_at: '2026-11-25T00:00:00.000Z',
-    }),
-    await writeLocal(database, 'wallets', {
-      id: 'w-bri',
-      household_id: HOUSEHOLD_ID,
-      name: 'BRI',
-      kind: 'bank',
-      owner_user_id: null,
-      currency: 'IDR',
-      opening_balance: '500000',
-      reconciled_on: null,
-      sort_order: 1,
-      deleted_at: null,
-      created_at: '2026-11-25T00:00:00.000Z',
-    }),
-    await writeLocal(database, 'wallets', {
-      id: 'w-hold',
-      household_id: HOUSEHOLD_ID,
-      name: 'Penampung Sari',
-      kind: 'holding',
-      owner_user_id: PARTNER_ID,
-      currency: 'IDR',
-      opening_balance: '0',
-      reconciled_on: null,
-      sort_order: 2,
-      deleted_at: null,
-      created_at: '2026-11-25T00:00:00.000Z',
-    }),
+    await writeLocal(
+      database,
+      'wallets',
+      {
+        id: 'w-bca',
+        household_id: HOUSEHOLD_ID,
+        name: 'BCA',
+        kind: 'bank',
+        owner_user_id: null,
+        currency: 'IDR',
+        opening_balance: '1000000',
+        reconciled_on: null,
+        sort_order: 0,
+        deleted_at: null,
+        created_at: '2026-11-25T00:00:00.000Z',
+      },
+      nowMs,
+    ),
+    await writeLocal(
+      database,
+      'wallets',
+      {
+        id: 'w-bri',
+        household_id: HOUSEHOLD_ID,
+        name: 'BRI',
+        kind: 'bank',
+        owner_user_id: null,
+        currency: 'IDR',
+        opening_balance: '500000',
+        reconciled_on: null,
+        sort_order: 1,
+        deleted_at: null,
+        created_at: '2026-11-25T00:00:00.000Z',
+      },
+      nowMs,
+    ),
+    await writeLocal(
+      database,
+      'wallets',
+      {
+        id: 'w-hold',
+        household_id: HOUSEHOLD_ID,
+        name: 'Penampung Sari',
+        kind: 'holding',
+        owner_user_id: PARTNER_ID,
+        currency: 'IDR',
+        opening_balance: '0',
+        reconciled_on: null,
+        sort_order: 2,
+        deleted_at: null,
+        created_at: '2026-11-25T00:00:00.000Z',
+      },
+      nowMs,
+    ),
   ];
 
   const categories: CategoryRow[] = [
-    await writeLocal(database, 'categories', {
-      id: 'cat-jajan',
-      household_id: HOUSEHOLD_ID,
-      name: 'Jajan',
-      kind: 'expense',
-      parent_id: null,
-      icon: null,
-      group_kind: 'wants',
-      sort_order: 0,
-      deleted_at: null,
-      created_at: '2026-11-25T00:00:00.000Z',
-    }),
-    await writeLocal(database, 'categories', {
-      id: 'cat-dapur',
-      household_id: HOUSEHOLD_ID,
-      name: 'Dapur',
-      kind: 'expense',
-      parent_id: null,
-      icon: null,
-      group_kind: 'needs',
-      sort_order: 1,
-      deleted_at: null,
-      created_at: '2026-11-25T00:00:00.000Z',
-    }),
-    await writeLocal(database, 'categories', {
-      id: 'cat-gaji',
-      household_id: HOUSEHOLD_ID,
-      name: 'Gaji',
-      kind: 'income',
-      parent_id: null,
-      icon: null,
-      group_kind: null,
-      sort_order: 2,
-      deleted_at: null,
-      created_at: '2026-11-25T00:00:00.000Z',
-    }),
-    await writeLocal(database, 'categories', {
-      id: 'cat-usaha',
-      household_id: HOUSEHOLD_ID,
-      name: 'Penghasilan usaha atau lepas',
-      kind: 'income',
-      parent_id: null,
-      icon: null,
-      group_kind: null,
-      sort_order: 3,
-      deleted_at: null,
-      created_at: '2026-11-25T00:00:00.000Z',
-    }),
+    await writeLocal(
+      database,
+      'categories',
+      {
+        id: 'cat-jajan',
+        household_id: HOUSEHOLD_ID,
+        name: 'Jajan',
+        kind: 'expense',
+        parent_id: null,
+        icon: null,
+        group_kind: 'wants',
+        sort_order: 0,
+        deleted_at: null,
+        created_at: '2026-11-25T00:00:00.000Z',
+      },
+      nowMs,
+    ),
+    await writeLocal(
+      database,
+      'categories',
+      {
+        id: 'cat-dapur',
+        household_id: HOUSEHOLD_ID,
+        name: 'Dapur',
+        kind: 'expense',
+        parent_id: null,
+        icon: null,
+        group_kind: 'needs',
+        sort_order: 1,
+        deleted_at: null,
+        created_at: '2026-11-25T00:00:00.000Z',
+      },
+      nowMs,
+    ),
+    await writeLocal(
+      database,
+      'categories',
+      {
+        id: 'cat-gaji',
+        household_id: HOUSEHOLD_ID,
+        name: 'Gaji',
+        kind: 'income',
+        parent_id: null,
+        icon: null,
+        group_kind: null,
+        sort_order: 2,
+        deleted_at: null,
+        created_at: '2026-11-25T00:00:00.000Z',
+      },
+      nowMs,
+    ),
+    await writeLocal(
+      database,
+      'categories',
+      {
+        id: 'cat-usaha',
+        household_id: HOUSEHOLD_ID,
+        name: 'Penghasilan usaha atau lepas',
+        kind: 'income',
+        parent_id: null,
+        icon: null,
+        group_kind: null,
+        sort_order: 3,
+        deleted_at: null,
+        created_at: '2026-11-25T00:00:00.000Z',
+      },
+      nowMs,
+    ),
   ];
 
   await database.outbox.clear();
@@ -525,9 +560,9 @@ describe('RecordSheet', () => {
   });
 
   test('edits transaction with human date reading, updates HLC past 60s so isTxEdited is true, deletes after Confirm, and restores via Batalkan', async () => {
-    await seedStandardHousehold(db);
-
     const createdAtMs = Date.UTC(2026, 11, 8, 2, 0, 0);
+    await seedStandardHousehold(db, createdAtMs - 60_000);
+
     const originalTx = await writeLocal(
       db,
       'transactions',
@@ -549,6 +584,7 @@ describe('RecordSheet', () => {
       },
       createdAtMs,
     );
+    expect(isTxEdited(originalTx)).toBe(false);
     await db.outbox.clear();
     mocks.notifySyncWrite.mockClear();
 
@@ -661,9 +697,10 @@ describe('RecordSheet', () => {
 
 describe('TxInfoSheet & AppShell/Home wiring', () => {
   test('TxInfoSheet shows full details, "belum terkirim", "diubah", opens edit RecordSheet on Ubah, and supports delete+undo', async () => {
-    await seedStandardHousehold(db);
     const createdAt = '2026-12-08T02:00:00.000Z';
-    const editedTx: TransactionRow = await writeLocal(
+    const createdAtMs = Date.parse(createdAt);
+    await seedStandardHousehold(db, createdAtMs - 60_000);
+    const initialTx = await writeLocal(
       db,
       'transactions',
       {
@@ -673,7 +710,7 @@ describe('TxInfoSheet & AppShell/Home wiring', () => {
         occurred_on: '2026-12-08',
         wallet_id: 'w-bca',
         to_wallet_id: null,
-        amount: '60000',
+        amount: '55000',
         category_id: 'cat-dapur',
         paid_by: PARTNER_ID,
         note: 'Lauk',
@@ -682,7 +719,16 @@ describe('TxInfoSheet & AppShell/Home wiring', () => {
         deleted_at: null,
         created_at: createdAt,
       },
-      Date.parse(createdAt) + 120_000,
+      createdAtMs,
+    );
+    const editedTx: TransactionRow = await writeLocal(
+      db,
+      'transactions',
+      {
+        ...initialTx,
+        amount: '60000',
+      },
+      createdAtMs + 120_000,
     );
 
     renderInsideProviders(

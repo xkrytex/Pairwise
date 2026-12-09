@@ -270,4 +270,60 @@ describe('isTxEdited', () => {
     });
     expect(isTxEdited(editedTx)).toBe(true);
   });
+
+  test('never marks a newly written transaction as edited when local HLC is ahead of device clock by more than 60s', async () => {
+    const db = makeDb();
+    const deviceNowMs = Date.UTC(2026, 11, 9, 8, 0, 0);
+    const partnerClockMs = deviceNowMs + 5 * 60_000;
+
+    // Simulate pull.ts advancing local HLC after receiving a row from a partner whose phone clock is 5 minutes ahead.
+    await db.meta.put({
+      key: 'hlcState',
+      value: {
+        wallMs: partnerClockMs,
+        counter: 3,
+        nodeId: NODE_ID,
+      },
+    });
+
+    const created = await writeLocal(
+      db,
+      'transactions',
+      {
+        id: 'tx-clock-skew-new',
+        household_id: HOUSEHOLD_ID,
+        kind: 'expense',
+        occurred_on: '2026-12-09',
+        wallet_id: 'w-bca',
+        to_wallet_id: null,
+        amount: '25000',
+        category_id: 'cat-dapur',
+        paid_by: USER_A,
+        note: 'Bakso',
+        tags: [],
+        parent_id: null,
+        deleted_at: null,
+        created_at: new Date(deviceNowMs).toISOString(),
+      },
+      deviceNowMs,
+    );
+
+    expect(isTxEdited(created)).toBe(false);
+    expect(Date.parse(created.created_at)).toBe(partnerClockMs);
+
+    // Editing the same transaction more than 60s after its creation HLC must still preserve created_at and mark it edited.
+    const edited = await writeLocal(
+      db,
+      'transactions',
+      {
+        ...created,
+        amount: '30000',
+        note: 'Bakso jumbo',
+      },
+      partnerClockMs + 61_000,
+    );
+
+    expect(edited.created_at).toBe(created.created_at);
+    expect(isTxEdited(edited)).toBe(true);
+  });
 });

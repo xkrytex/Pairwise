@@ -67,8 +67,13 @@ async function writeRowInTx<T extends SyncedTable>(
   await db.meta.put({ key: HLC_STATE_KEY, value: nextState });
 
   const existing = existingRow ?? (await targetTable.get(row.id));
+  // Stamp created_at from the initial HLC wallMs so a pulled ahead-of-clock HLC never flags a new row as edited.
+  const createdAt = existing
+    ? existing.created_at
+    : new Date(nextState.wallMs).toISOString();
   const fullRow = {
     ...row,
+    created_at: createdAt,
     hlc,
     updated_by: existing?.updated_by ?? null,
     server_seq: existing?.server_seq ?? 0,

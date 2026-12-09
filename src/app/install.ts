@@ -32,30 +32,29 @@ function handleAppInstalled(): void {
   }
 }
 
-function syncWindowPromptListeners(): void {
-  if (typeof window === 'undefined') {
+function ensureWindowPromptListeners(): void {
+  if (typeof window === 'undefined' || boundWindowListeners) {
     return;
   }
-  if (promptListeners.size > 0 && !boundWindowListeners) {
-    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.addEventListener('appinstalled', handleAppInstalled);
-    boundWindowListeners = true;
-  } else if (promptListeners.size === 0 && boundWindowListeners) {
-    window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    window.removeEventListener('appinstalled', handleAppInstalled);
-    boundWindowListeners = false;
-    // Clear captured prompt once all subscribers unmount so state stays isolated across mounts.
-    deferredPrompt = null;
-  }
+  window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+  window.addEventListener('appinstalled', handleAppInstalled);
+  boundWindowListeners = true;
 }
 
+ensureWindowPromptListeners();
+
 function subscribeInstallPrompt(listener: () => void): () => void {
+  ensureWindowPromptListeners();
   promptListeners.add(listener);
-  syncWindowPromptListeners();
   return () => {
     promptListeners.delete(listener);
-    syncWindowPromptListeners();
   };
+}
+
+export function resetInstallPromptForTest(): void {
+  deferredPrompt = null;
+  memoryDismissedUntil = null;
+  emitPromptChange();
 }
 
 function getCanPrompt(): boolean {

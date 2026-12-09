@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useInstallPrompt } from '../app/install';
 import { SHEET_TITLE_ID } from '../ui/primitives';
 
@@ -15,6 +15,14 @@ export function InstallSheet({
 }: InstallSheetProps) {
   const installPrompt = useInstallPrompt();
   const [installing, setInstalling] = useState(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const canPrompt = canPromptProp ?? installPrompt.canPrompt;
   const runPrompt = onPromptProp ?? installPrompt.prompt;
@@ -26,9 +34,13 @@ export function InstallSheet({
     setInstalling(true);
     try {
       await runPrompt();
+    } catch {
+      // Browser install prompt rejections or cancellations should close cleanly without unhandled errors.
     } finally {
-      setInstalling(false);
-      onClose();
+      if (mountedRef.current) {
+        setInstalling(false);
+        onClose();
+      }
     }
   }
 

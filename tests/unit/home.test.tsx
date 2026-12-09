@@ -9,6 +9,7 @@ import {
   within,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { resetInstallPromptForTest } from '../../src/app/install';
 import {
   NavigationProvider,
   useNavigation,
@@ -16,6 +17,7 @@ import {
 import { createDatabase, type AppDatabase } from '../../src/db/database';
 import type { Household } from '../../src/household/household';
 import { Home } from '../../src/screens/Home';
+import { InstallSheet } from '../../src/sheets/InstallSheet';
 import { writeLocal } from '../../src/sync/local-write';
 import { createSyncStatusStore, type SyncStatusStore } from '../../src/sync/status';
 import type { TransactionRow, WalletRow } from '../../src/sync/tables';
@@ -186,6 +188,7 @@ beforeEach(() => {
     error: null,
     failingSince: null,
   });
+  resetInstallPromptForTest();
   window.localStorage.clear();
   setOnline(true);
   setStandalone(true);
@@ -195,6 +198,7 @@ afterEach(async () => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  resetInstallPromptForTest();
   setOnline(true);
   window.localStorage.clear();
   if (originalMatchMedia) {
@@ -708,5 +712,96 @@ describe('Home stage 1', () => {
     expect(
       screen.getByText('Rincian catatan hadir di pembaruan berikutnya.'),
     ).toBeTruthy();
+  });
+
+  test('InstallSheet catches rejected prompt() without unhandled rejection and guards against unmount', async () => {
+    const onClose = vi.fn();
+    const rejectingPrompt = vi.fn().mockRejectedValue(new Error('Install dismissed'));
+
+    const { unmount } = render(
+      <InstallSheet
+        onClose={onClose}
+        canPrompt
+        onPrompt={rejectingPrompt}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Pasang sekarang' }));
+      await Promise.resolve();
+    });
+
+    expect(rejectingPrompt).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Unmount while prompt is pending -> onClose must not fire after unmount.
+    let rejectPending!: (reason?: unknown) => void;
+    const pendingPrompt = vi.fn(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectPending = reject;
+        }),
+    );
+    const onCloseUnmounted = vi.fn();
+
+    const second = render(
+      <InstallSheet
+        onClose={onCloseUnmounted}
+        canPrompt
+        onPrompt={pendingPrompt}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Pasang sekarang' }));
+    second.unmount();
+
+    await act(async () => {
+      rejectPending(new Error('Aborted'));
+      await Promise.resolve();
+    });
+    expect(onCloseUnmounted).not.toHaveBeenCalled();
+  });
+
+  test('Home error state shows red notice without Memuat dompet/catatan loading text', async () => {
+    const brokenDb = {
+      wallets: {
+        where: () => ({
+          equals: () => ({
+            filter: () => ({
+              toArray: () => Promise.reject(new Error('IDB failed')),
+            }),
+          }),
+        }),
+      },
+      categories: {
+        where: () => ({
+          equals: () => ({
+            filter: () => ({
+              toArray: () => Promise.reject(new Error('IDB failed')),
+            }),
+          }),
+        }),
+      },
+      transactions: {
+        where: () => ({
+          equals: () => ({
+            filter: () => ({
+              toArray: () => Promise.reject(new Error('IDB failed')),
+            }),
+          }),
+        }),
+      },
+      outbox: {
+        toArray: () => Promise.reject(new Error('IDB failed')),
+      },
+    } as unknown as AppDatabase;
+
+    renderHome({ db: brokenDb });
+
+    await waitFor(() => {
+      expect(screen.getByText('Gagal memuat catatan')).toBeTruthy();
+    });
+    expect(screen.queryByText('Memuat dompet...')).toBeNull();
+    expect(screen.queryByText('Memuat catatan...')).toBeNull();
   });
 });

@@ -124,19 +124,19 @@ export function Home({
       try {
         const [wallets, categories, transactions, outbox] = await Promise.all([
           activeDb.wallets
-            .filter(
-              (w) => w.household_id === household.id && w.deleted_at === null,
-            )
+            .where('household_id')
+            .equals(household.id)
+            .filter((w) => w.deleted_at === null)
             .toArray(),
           activeDb.categories
-            .filter(
-              (c) => c.household_id === household.id && c.deleted_at === null,
-            )
+            .where('household_id')
+            .equals(household.id)
+            .filter((c) => c.deleted_at === null)
             .toArray(),
           activeDb.transactions
-            .filter(
-              (t) => t.household_id === household.id && t.deleted_at === null,
-            )
+            .where('household_id')
+            .equals(household.id)
+            .filter((t) => t.deleted_at === null)
             .toArray(),
           activeDb.outbox.toArray(),
         ]);
@@ -183,6 +183,7 @@ export function Home({
     (dismissedUntil !== null && currentNowMs < dismissedUntil);
   const showInstallNotice = !standalone && !installDismissed;
 
+  const isLoading = queryResult === undefined;
   const isReady = queryResult?.status === 'ready';
   const isError = queryResult?.status === 'error';
   const wallets = useMemo(
@@ -202,7 +203,7 @@ export function Home({
     [isReady, queryResult],
   );
 
-  const pendingCount = outbox.length > 0 ? outbox.length : syncStatus.pending;
+  const pendingCount = isReady ? outbox.length : syncStatus.pending;
   const unsentTxIds = useMemo(
     () =>
       new Set(
@@ -365,92 +366,96 @@ export function Home({
           </Notice>
         ) : null}
 
-        <div className="section">
-          <h2>Uang kita</h2>
-          <div className="flat">
-            {!isReady ? (
-              <p className="empty">Memuat dompet...</p>
-            ) : (
-              <>
-                <Row
-                  title="Dompet harian"
-                  right={formatRupiah(dailyTotal)}
-                  meta={`${dailyWallets.length} dompet, bisa dipakai belanja`}
-                  onClick={() => push('wallets')}
-                />
-                {holdingWallets.length > 0 ? (
-                  <Row
-                    title="Penampung"
-                    right={formatRupiah(holdingTotal)}
-                    meta={
-                      holdingWallets.length === 1
-                        ? holdingWallets[0].name
-                        : `${holdingWallets.length} dompet penampung`
-                    }
-                    onClick={() => push('wallets')}
-                  />
-                ) : null}
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="section">
-          <h2>Catatan terakhir</h2>
-          <div className="flat">
-            {!isReady ? (
-              <p className="empty">Memuat catatan...</p>
-            ) : (
-              <>
-                {recentTxs.length > 0 ? (
-                  recentTxs.map((tx) => {
-                    const view = describeTx(tx, txContext);
-                    const whenLabel = formatWhenLabel(
-                      tx,
-                      currentToday,
-                      household.timezone,
-                    );
-                    const meta = [
-                      view.meta,
-                      whenLabel,
-                      unsentTxIds.has(tx.id) ? 'belum terkirim' : null,
-                    ]
-                      .filter(Boolean)
-                      .join(', ');
-
-                    return (
-                      <Row
-                        key={tx.id}
-                        title={view.title}
-                        right={view.amount}
-                        meta={meta}
-                        restoreKey={`tx-${tx.id}`}
-                        onClick={(event) => {
-                          if (onSelectTx) {
-                            onSelectTx(tx, event.currentTarget);
-                          } else {
-                            say('Rincian catatan hadir di pembaruan berikutnya.');
-                          }
-                        }}
-                      />
-                    );
-                  })
+        {!isError ? (
+          <>
+            <div className="section">
+              <h2>Uang kita</h2>
+              <div className="flat">
+                {isLoading ? (
+                  <p className="empty">Memuat dompet...</p>
                 ) : (
-                  <p className="empty">
-                    Belum ada catatan di periode ini. Tekan Catat setiap kali
-                    uang keluar atau masuk.
-                  </p>
+                  <>
+                    <Row
+                      title="Dompet harian"
+                      right={formatRupiah(dailyTotal)}
+                      meta={`${dailyWallets.length} dompet, bisa dipakai belanja`}
+                      onClick={() => push('wallets')}
+                    />
+                    {holdingWallets.length > 0 ? (
+                      <Row
+                        title="Penampung"
+                        right={formatRupiah(holdingTotal)}
+                        meta={
+                          holdingWallets.length === 1
+                            ? holdingWallets[0].name
+                            : `${holdingWallets.length} dompet penampung`
+                        }
+                        onClick={() => push('wallets')}
+                      />
+                    ) : null}
+                  </>
                 )}
-                <Row
-                  title="Riwayat lengkap"
-                  meta={`${periodTxs.length} catatan periode ini. Cari, ubah, atau hapus di sana.`}
-                  more
-                  onClick={() => push('history')}
-                />
-              </>
-            )}
-          </div>
-        </div>
+              </div>
+            </div>
+
+            <div className="section">
+              <h2>Catatan terakhir</h2>
+              <div className="flat">
+                {isLoading ? (
+                  <p className="empty">Memuat catatan...</p>
+                ) : (
+                  <>
+                    {recentTxs.length > 0 ? (
+                      recentTxs.map((tx) => {
+                        const view = describeTx(tx, txContext);
+                        const whenLabel = formatWhenLabel(
+                          tx,
+                          currentToday,
+                          household.timezone,
+                        );
+                        const meta = [
+                          view.meta,
+                          whenLabel,
+                          unsentTxIds.has(tx.id) ? 'belum terkirim' : null,
+                        ]
+                          .filter(Boolean)
+                          .join(', ');
+
+                        return (
+                          <Row
+                            key={tx.id}
+                            title={view.title}
+                            right={view.amount}
+                            meta={meta}
+                            restoreKey={`tx-${tx.id}`}
+                            onClick={(event) => {
+                              if (onSelectTx) {
+                                onSelectTx(tx, event.currentTarget);
+                              } else {
+                                say('Rincian catatan hadir di pembaruan berikutnya.');
+                              }
+                            }}
+                          />
+                        );
+                      })
+                    ) : (
+                      <p className="empty">
+                        Belum ada catatan di periode ini. Tekan Catat setiap kali
+                        uang keluar atau masuk.
+                      </p>
+                    )}
+                    <Row
+                      title="Riwayat lengkap"
+                      meta={`${periodTxs.length} catatan periode ini. Cari, ubah, atau hapus di sana.`}
+                      more
+                      onClick={() => push('history')}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+          </>
+        ) : null}
       </div>
     </>
   );

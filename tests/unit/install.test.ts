@@ -5,6 +5,7 @@ import {
   dismissInstallLater,
   isInstallDismissed,
   isStandalone,
+  resetInstallPromptForTest,
   useInstallPrompt,
 } from '../../src/app/install';
 
@@ -41,6 +42,7 @@ function mockNavigatorStandalone(value: boolean | undefined): void {
 describe('install helpers', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    resetInstallPromptForTest();
     mockMatchMedia(false);
     mockNavigatorStandalone(undefined);
   });
@@ -48,6 +50,7 @@ describe('install helpers', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+    resetInstallPromptForTest();
     window.localStorage.clear();
     if (originalMatchMedia) {
       Object.defineProperty(window, 'matchMedia', {
@@ -160,5 +163,28 @@ describe('install helpers', () => {
       await result.current.prompt();
     });
     expect(promptSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('useInstallPrompt preserves beforeinstallprompt fired before mount and across unmount/remount until appinstalled', () => {
+    const earlyEvent = new Event('beforeinstallprompt', { cancelable: true });
+    Object.assign(earlyEvent, {
+      prompt: vi.fn().mockResolvedValue(undefined),
+      userChoice: Promise.resolve({ outcome: 'accepted' as const }),
+    });
+
+    window.dispatchEvent(earlyEvent);
+    expect(earlyEvent.defaultPrevented).toBe(true);
+
+    const first = renderHook(() => useInstallPrompt());
+    expect(first.result.current.canPrompt).toBe(true);
+    first.unmount();
+
+    const second = renderHook(() => useInstallPrompt());
+    expect(second.result.current.canPrompt).toBe(true);
+
+    act(() => {
+      window.dispatchEvent(new Event('appinstalled'));
+    });
+    expect(second.result.current.canPrompt).toBe(false);
   });
 });

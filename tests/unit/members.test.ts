@@ -404,8 +404,20 @@ describe('listMembers', () => {
   test('queries household_members and maps rows to HouseholdMember objects', async () => {
     const eq = vi.fn().mockResolvedValue({
       data: [
-        { user_id: 'user-1', display_name: 'Suami', role: 'admin' },
-        { user_id: 'user-2', display_name: 'Istri', role: 'member' },
+        {
+          user_id: 'user-1',
+          display_name: 'Suami',
+          role: 'admin',
+          income_kind: 'fixed',
+          monthly_allowance: null,
+        },
+        {
+          user_id: 'user-2',
+          display_name: 'Istri',
+          role: 'member',
+          income_kind: 'irregular',
+          monthly_allowance: '3500000',
+        },
       ],
       error: null,
     });
@@ -416,11 +428,25 @@ describe('listMembers', () => {
     const members = await listMembers('hh-1', client);
 
     expect(from).toHaveBeenCalledWith('household_members');
-    expect(select).toHaveBeenCalledWith('user_id, display_name, role');
+    expect(select).toHaveBeenCalledWith(
+      'user_id, display_name, role, income_kind, monthly_allowance',
+    );
     expect(eq).toHaveBeenCalledWith('household_id', 'hh-1');
     expect(members).toEqual([
-      { userId: 'user-1', displayName: 'Suami', role: 'admin' },
-      { userId: 'user-2', displayName: 'Istri', role: 'member' },
+      {
+        userId: 'user-1',
+        displayName: 'Suami',
+        role: 'admin',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+      },
+      {
+        userId: 'user-2',
+        displayName: 'Istri',
+        role: 'member',
+        incomeKind: 'irregular',
+        monthlyAllowance: 3500000n,
+      },
     ]);
   });
 

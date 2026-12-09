@@ -1,12 +1,32 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { getAppDatabase } from '../auth/session';
+import type { AppDatabase } from '../db/database';
 import { getSupabase } from '../lib/supabase';
 
 export type HouseholdRole = 'admin' | 'member';
+
+export type IncomeKind = 'fixed' | 'irregular';
+
+export type HouseholdSettings = {
+  setupDone: boolean;
+  savePct: number;
+  windfallPct: number;
+  periodMode: 'payday' | 'start_day';
+};
+
+export const DEFAULT_HOUSEHOLD_SETTINGS: HouseholdSettings = {
+  setupDone: false,
+  savePct: 20,
+  windfallPct: 50,
+  periodMode: 'payday',
+};
 
 export type HouseholdMember = {
   userId: string;
   displayName: string;
   role: HouseholdRole;
+  incomeKind: IncomeKind;
+  monthlyAllowance: bigint | null;
 };
 
 export type Household = {
@@ -15,6 +35,7 @@ export type Household = {
   payday: number;
   timezone: string;
   role: HouseholdRole;
+  settings: HouseholdSettings;
   members: HouseholdMember[];
 };
 
@@ -22,6 +43,19 @@ export type HouseholdSupabaseClient = Pick<
   SupabaseClient,
   'auth' | 'from' | 'rpc'
 >;
+
+export type HouseholdSetupPatch = {
+  payday?: number;
+  settings?: Partial<HouseholdSettings>;
+};
+
+export type HouseholdMemberRow = {
+  user_id: string;
+  display_name: string;
+  role: string;
+  income_kind?: string | null;
+  monthly_allowance?: string | number | bigint | null;
+};
 
 type MembershipRow = {
   household_id: string;
@@ -33,16 +67,146 @@ type HouseholdRow = {
   name: string;
   payday: number;
   timezone: string;
+  settings?: unknown;
 };
 
-type MemberListRow = {
-  user_id: string;
-  display_name: string;
-  role: string;
+type CachedHouseholdMember = {
+  userId: string;
+  displayName: string;
+  role: HouseholdRole;
+  incomeKind: IncomeKind;
+  // Money fields are stored as decimal strings because IndexedDB structured cloning may drop bigint.
+  monthlyAllowance: string | null;
 };
+
+type CachedHousehold = {
+  id: string;
+  name: string;
+  payday: number;
+  timezone: string;
+  role: HouseholdRole;
+  settings: HouseholdSettings;
+  members: CachedHouseholdMember[];
+};
+
+const HOUSEHOLD_META_KEY = 'household';
+const AMOUNT_PATTERN = /^-?\d+$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 
 function toHouseholdRole(value: string): HouseholdRole {
   return value === 'admin' ? 'admin' : 'member';
+}
+
+function toIncomeKind(value: unknown): IncomeKind {
+  return value === 'irregular' ? 'irregular' : 'fixed';
+}
+
+function parseOptionalAmount(value: unknown): bigint | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (typeof value === 'bigint') {
+    return value;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? BigInt(Math.trunc(value)) : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return AMOUNT_PATTERN.test(trimmed) ? BigInt(trimmed) : null;
+  }
+  return null;
+}
+
+function parseHouseholdSettings(raw: unknown): HouseholdSettings {
+  if (!isPlainObject(raw)) {
+    return { ...DEFAULT_HOUSEHOLD_SETTINGS };
+  }
+  return {
+    setupDone:
+      typeof raw.setupDone === 'boolean'
+        ? raw.setupDone
+        : DEFAULT_HOUSEHOLD_SETTINGS.setupDone,
+    savePct:
+      typeof raw.savePct === 'number' && Number.isFinite(raw.savePct)
+        ? raw.savePct
+        : DEFAULT_HOUSEHOLD_SETTINGS.savePct,
+    windfallPct:
+      typeof raw.windfallPct === 'number' && Number.isFinite(raw.windfallPct)
+        ? raw.windfallPct
+        : DEFAULT_HOUSEHOLD_SETTINGS.windfallPct,
+    periodMode:
+      raw.periodMode === 'start_day' || raw.periodMode === 'payday'
+        ? raw.periodMode
+        : DEFAULT_HOUSEHOLD_SETTINGS.periodMode,
+  };
+}
+
+export function mapHouseholdMemberRow(
+  row: HouseholdMemberRow,
+): HouseholdMember {
+  return {
+    userId: row.user_id,
+    displayName: row.display_name,
+    role: toHouseholdRole(row.role),
+    incomeKind: toIncomeKind(row.income_kind),
+    monthlyAllowance: parseOptionalAmount(row.monthly_allowance),
+  };
+}
+
+function resolveCacheDb(db?: AppDatabase): AppDatabase | null {
+  if (db) {
+    return db;
+  }
+  if (typeof indexedDB === 'undefined') {
+    return null;
+  }
+  try {
+    return getAppDatabase();
+  } catch {
+    return null;
+  }
+}
+
+async function cacheHousehold(
+  targetDb: AppDatabase,
+  household: Household,
+): Promise<void> {
+  const value: CachedHousehold = {
+    id: household.id,
+    name: household.name,
+    payday: household.payday,
+    timezone: household.timezone,
+    role: household.role,
+    settings: household.settings,
+    members: household.members.map((member) => ({
+      userId: member.userId,
+      displayName: member.displayName,
+      role: member.role,
+      incomeKind: member.incomeKind,
+      monthlyAllowance:
+        member.monthlyAllowance === null
+          ? null
+          : member.monthlyAllowance.toString(),
+    })),
+  };
+
+  await targetDb.meta.put({ key: HOUSEHOLD_META_KEY, value });
+}
+
+function compactDefinedEntries(
+  obj: Partial<HouseholdSettings>,
+): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(obj)) {
+    if (value !== undefined) {
+      result[key] = value;
+    }
+  }
+  return result;
 }
 
 async function getCurrentUserId(
@@ -62,6 +226,7 @@ async function getCurrentUserId(
 
 export async function loadHousehold(
   client: HouseholdSupabaseClient = getSupabase(),
+  db?: AppDatabase,
 ): Promise<Household | null> {
   const userId = await getCurrentUserId(client);
   if (!userId) {
@@ -85,12 +250,12 @@ export async function loadHousehold(
   const [householdRes, membersRes] = await Promise.all([
     client
       .from('households')
-      .select('id, name, payday, timezone')
+      .select('id, name, payday, timezone, settings')
       .eq('id', membership.household_id)
       .single(),
     client
       .from('household_members')
-      .select('user_id, display_name, role')
+      .select('user_id, display_name, role, income_kind, monthly_allowance')
       .eq('household_id', membership.household_id),
   ]);
 
@@ -106,22 +271,156 @@ export async function loadHousehold(
   }
 
   const memberRows = Array.isArray(membersRes.data)
-    ? (membersRes.data as MemberListRow[])
+    ? (membersRes.data as HouseholdMemberRow[])
     : [];
-  const members: HouseholdMember[] = memberRows.map((row) => ({
-    userId: row.user_id,
-    displayName: row.display_name,
-    role: toHouseholdRole(row.role),
-  }));
-
-  return {
+  const household: Household = {
     id: householdRow.id,
     name: householdRow.name,
     payday: householdRow.payday,
     timezone: householdRow.timezone,
     role: toHouseholdRole(membership.role),
-    members,
+    settings: parseHouseholdSettings(householdRow.settings),
+    members: memberRows.map(mapHouseholdMemberRow),
   };
+
+  const targetDb = resolveCacheDb(db);
+  if (targetDb) {
+    try {
+      await cacheHousehold(targetDb, household);
+    } catch {
+      // Offline caching is best-effort so IndexedDB limits do not break online login.
+    }
+  }
+
+  return household;
+}
+
+export async function loadCachedHousehold(
+  db: AppDatabase,
+): Promise<Household | null> {
+  try {
+    const row = await db.meta.get(HOUSEHOLD_META_KEY);
+    if (!row || !isPlainObject(row.value)) {
+      return null;
+    }
+
+    const raw = row.value;
+    if (
+      typeof raw.id !== 'string' ||
+      raw.id.length === 0 ||
+      typeof raw.name !== 'string' ||
+      typeof raw.payday !== 'number' ||
+      !Number.isFinite(raw.payday) ||
+      typeof raw.timezone !== 'string' ||
+      (raw.role !== 'admin' && raw.role !== 'member') ||
+      !Array.isArray(raw.members)
+    ) {
+      return null;
+    }
+
+    const members: HouseholdMember[] = [];
+    for (const item of raw.members) {
+      if (
+        !isPlainObject(item) ||
+        typeof item.userId !== 'string' ||
+        typeof item.displayName !== 'string'
+      ) {
+        return null;
+      }
+      members.push({
+        userId: item.userId,
+        displayName: item.displayName,
+        role: toHouseholdRole(typeof item.role === 'string' ? item.role : 'member'),
+        incomeKind: toIncomeKind(item.incomeKind),
+        monthlyAllowance: parseOptionalAmount(item.monthlyAllowance),
+      });
+    }
+
+    return {
+      id: raw.id,
+      name: raw.name,
+      payday: raw.payday,
+      timezone: raw.timezone,
+      role: raw.role,
+      settings: parseHouseholdSettings(raw.settings),
+      members,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function updateHouseholdSetup(
+  client: HouseholdSupabaseClient,
+  householdId: string,
+  patch: HouseholdSetupPatch,
+  db?: AppDatabase,
+): Promise<void> {
+  if (patch.payday === undefined && patch.settings === undefined) {
+    return;
+  }
+
+  let mergedSettings: Record<string, unknown> | undefined;
+  if (patch.settings !== undefined) {
+    const { data, error: readError } = await client
+      .from('households')
+      .select('settings')
+      .eq('id', householdId)
+      .single();
+
+    if (readError) {
+      throw new Error(readError.message);
+    }
+
+    const row = isPlainObject(data) ? data : null;
+    const currentSettings =
+      row && isPlainObject(row.settings) ? row.settings : {};
+    mergedSettings = {
+      ...currentSettings,
+      ...compactDefinedEntries(patch.settings),
+    };
+  }
+
+  const updatePayload: { payday?: number; settings?: Record<string, unknown> } =
+    {};
+  if (patch.payday !== undefined) {
+    updatePayload.payday = patch.payday;
+  }
+  if (mergedSettings !== undefined) {
+    updatePayload.settings = mergedSettings;
+  }
+
+  const { error: updateError } = await client
+    .from('households')
+    .update(updatePayload)
+    .eq('id', householdId);
+
+  if (updateError) {
+    throw new Error(updateError.message);
+  }
+
+  const targetDb = resolveCacheDb(db);
+  if (targetDb) {
+    try {
+      const cached = await loadCachedHousehold(targetDb);
+      if (cached && cached.id === householdId) {
+        const updatedHousehold: Household = {
+          ...cached,
+          payday: patch.payday ?? cached.payday,
+          settings:
+            mergedSettings !== undefined
+              ? parseHouseholdSettings({
+                  ...cached.settings,
+                  ...mergedSettings,
+                })
+              : cached.settings,
+        };
+        await cacheHousehold(targetDb, updatedHousehold);
+      }
+    } catch {
+      // Cache refresh is best-effort after Supabase has persisted the update.
+    }
+  }
 }
 
 export async function createHousehold(

@@ -1,13 +1,20 @@
-import { describe, expect, test, vi } from 'vitest';
+import 'fake-indexeddb/auto';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { createDatabase, type AppDatabase } from '../../src/db/database';
 import {
   createHousehold,
+  DEFAULT_HOUSEHOLD_SETTINGS,
+  loadCachedHousehold,
   loadHousehold,
+  updateHouseholdSetup,
   type HouseholdSupabaseClient,
 } from '../../src/household/household';
 
 type TableMockMap = {
   membership?: { data: unknown; error: { message: string } | null };
   household?: { data: unknown; error: { message: string } | null };
+  householdSettings?: { data: unknown; error: { message: string } | null };
+  householdUpdate?: { error: { message: string } | null };
   members?: { data: unknown; error: { message: string } | null };
 };
 
@@ -15,6 +22,7 @@ function makeHouseholdClient(opts: {
   user?: { id: string } | null;
   tables?: TableMockMap;
   rpc?: ReturnType<typeof vi.fn>;
+  onHouseholdUpdate?: (payload: unknown, column: string, value: string) => void;
 } = {}): HouseholdSupabaseClient {
   const user = opts.user === undefined ? { id: 'user-1' } : opts.user;
   const tables = opts.tables ?? {};
@@ -43,12 +51,20 @@ function makeHouseholdClient(opts: {
 
     if (table === 'households') {
       return {
-        select: vi.fn(() => ({
+        select: vi.fn((columns: string) => ({
           eq: vi.fn(() => ({
             single: vi.fn().mockResolvedValue(
-              tables.household ?? { data: null, error: null },
+              columns.trim() === 'settings' && tables.householdSettings
+                ? tables.householdSettings
+                : (tables.household ?? { data: null, error: null }),
             ),
           })),
+        })),
+        update: vi.fn((payload: unknown) => ({
+          eq: vi.fn(async (column: string, value: string) => {
+            opts.onHouseholdUpdate?.(payload, column, value);
+            return tables.householdUpdate ?? { error: null };
+          }),
         })),
       };
     }
@@ -72,6 +88,22 @@ function makeHouseholdClient(opts: {
   } as unknown as HouseholdSupabaseClient;
 }
 
+const openedDbs: AppDatabase[] = [];
+
+function makeTestDb(): AppDatabase {
+  const db = createDatabase(`keuangan-hh-test-${crypto.randomUUID()}`);
+  openedDbs.push(db);
+  return db;
+}
+
+afterEach(async () => {
+  while (openedDbs.length > 0) {
+    const db = openedDbs.pop()!;
+    db.close();
+    await db.delete();
+  }
+});
+
 describe('loadHousehold', () => {
   test('returns null when user is not signed in', async () => {
     const client = makeHouseholdClient({ user: null });
@@ -89,7 +121,8 @@ describe('loadHousehold', () => {
     await expect(loadHousehold(client)).resolves.toBeNull();
   });
 
-  test('returns populated Household with members and caller role', async () => {
+  test('returns populated Household with default settings and income fields when DB values are missing', async () => {
+    const db = makeTestDb();
     const client = makeHouseholdClient({
       user: { id: 'user-1' },
       tables: {
@@ -103,6 +136,7 @@ describe('loadHousehold', () => {
             name: 'Keluarga Harmoni',
             payday: 25,
             timezone: 'Asia/Jakarta',
+            settings: {},
           },
           error: null,
         },
@@ -116,7 +150,7 @@ describe('loadHousehold', () => {
       },
     });
 
-    const household = await loadHousehold(client);
+    const household = await loadHousehold(client, db);
 
     expect(household).toEqual({
       id: 'hh-1',
@@ -124,11 +158,97 @@ describe('loadHousehold', () => {
       payday: 25,
       timezone: 'Asia/Jakarta',
       role: 'admin',
+      settings: DEFAULT_HOUSEHOLD_SETTINGS,
       members: [
-        { userId: 'user-1', displayName: 'Suami', role: 'admin' },
-        { userId: 'user-2', displayName: 'Istri', role: 'member' },
+        {
+          userId: 'user-1',
+          displayName: 'Suami',
+          role: 'admin',
+          incomeKind: 'fixed',
+          monthlyAllowance: null,
+        },
+        {
+          userId: 'user-2',
+          displayName: 'Istri',
+          role: 'member',
+          incomeKind: 'fixed',
+          monthlyAllowance: null,
+        },
       ],
     });
+  });
+
+  test('caches household in db.meta with stringified monthlyAllowance and restores bigint via loadCachedHousehold', async () => {
+    const db = makeTestDb();
+    await expect(loadCachedHousehold(db)).resolves.toBeNull();
+
+    const client = makeHouseholdClient({
+      user: { id: 'user-1' },
+      tables: {
+        membership: {
+          data: { household_id: 'hh-1', role: 'admin' },
+          error: null,
+        },
+        household: {
+          data: {
+            id: 'hh-1',
+            name: 'Keluarga Harmoni',
+            payday: 25,
+            timezone: 'Asia/Jakarta',
+            settings: {
+              setupDone: true,
+              savePct: 30,
+            },
+          },
+          error: null,
+        },
+        members: {
+          data: [
+            {
+              user_id: 'user-1',
+              display_name: 'Suami',
+              role: 'admin',
+              income_kind: 'fixed',
+              monthly_allowance: null,
+            },
+            {
+              user_id: 'user-2',
+              display_name: 'Rina',
+              role: 'member',
+              income_kind: 'irregular',
+              monthly_allowance: '5000000',
+            },
+          ],
+          error: null,
+        },
+      },
+    });
+
+    const loaded = await loadHousehold(client, db);
+    expect(loaded?.settings).toEqual({
+      setupDone: true,
+      savePct: 30,
+      windfallPct: 50,
+      periodMode: 'payday',
+    });
+    expect(loaded?.members[1]).toEqual({
+      userId: 'user-2',
+      displayName: 'Rina',
+      role: 'member',
+      incomeKind: 'irregular',
+      monthlyAllowance: 5000000n,
+    });
+
+    const rawCached = await db.meta.get('household');
+    expect(rawCached).toBeDefined();
+    const rawValue = rawCached?.value as {
+      members: Array<{ monthlyAllowance: unknown }>;
+    };
+    expect(rawValue.members[1].monthlyAllowance).toBe('5000000');
+
+    const restored = await loadCachedHousehold(db);
+    expect(restored).toEqual(loaded);
+    expect(typeof restored?.members[1].monthlyAllowance).toBe('bigint');
   });
 
   test('throws on Supabase query error', async () => {
@@ -143,6 +263,149 @@ describe('loadHousehold', () => {
     });
 
     await expect(loadHousehold(client)).rejects.toThrow('connection refused');
+  });
+});
+
+describe('loadCachedHousehold', () => {
+  test('returns null when empty or malformed and fills missing settings defaults', async () => {
+    const db = makeTestDb();
+    await expect(loadCachedHousehold(db)).resolves.toBeNull();
+
+    await db.meta.put({ key: 'household', value: { bad: true } });
+    await expect(loadCachedHousehold(db)).resolves.toBeNull();
+
+    await db.meta.put({
+      key: 'household',
+      value: {
+        id: 'hh-1',
+        name: 'Keluarga Harmoni',
+        payday: 1,
+        timezone: 'Asia/Jakarta',
+        role: 'member',
+        settings: { periodMode: 'start_day' },
+        members: [
+          {
+            userId: 'user-2',
+            displayName: 'Rina',
+            role: 'member',
+            incomeKind: 'irregular',
+            monthlyAllowance: 4500000,
+          },
+        ],
+      },
+    });
+
+    await expect(loadCachedHousehold(db)).resolves.toEqual({
+      id: 'hh-1',
+      name: 'Keluarga Harmoni',
+      payday: 1,
+      timezone: 'Asia/Jakarta',
+      role: 'member',
+      settings: {
+        setupDone: false,
+        savePct: 20,
+        windfallPct: 50,
+        periodMode: 'start_day',
+      },
+      members: [
+        {
+          userId: 'user-2',
+          displayName: 'Rina',
+          role: 'member',
+          incomeKind: 'irregular',
+          monthlyAllowance: 4500000n,
+        },
+      ],
+    });
+  });
+});
+
+describe('updateHouseholdSetup', () => {
+  test('merges settings patch with existing settings without overwriting unrelated keys', async () => {
+    const db = makeTestDb();
+    await db.meta.put({
+      key: 'household',
+      value: {
+        id: 'hh-1',
+        name: 'Keluarga Harmoni',
+        payday: 25,
+        timezone: 'Asia/Jakarta',
+        role: 'admin',
+        settings: {
+          setupDone: false,
+          savePct: 25,
+          windfallPct: 50,
+          periodMode: 'payday',
+        },
+        members: [],
+      },
+    });
+
+    const updateSpy = vi.fn();
+    const client = makeHouseholdClient({
+      tables: {
+        householdSettings: {
+          data: {
+            settings: {
+              savePct: 25,
+              extraFlag: 'preserve-me',
+            },
+          },
+          error: null,
+        },
+      },
+      onHouseholdUpdate: updateSpy,
+    });
+
+    await updateHouseholdSetup(
+      client,
+      'hh-1',
+      {
+        payday: 1,
+        settings: { setupDone: true },
+      },
+      db,
+    );
+
+    expect(updateSpy).toHaveBeenCalledWith(
+      {
+        payday: 1,
+        settings: {
+          savePct: 25,
+          extraFlag: 'preserve-me',
+          setupDone: true,
+        },
+      },
+      'id',
+      'hh-1',
+    );
+
+    const cached = await loadCachedHousehold(db);
+    expect(cached?.payday).toBe(1);
+    expect(cached?.settings).toEqual({
+      setupDone: true,
+      savePct: 25,
+      windfallPct: 50,
+      periodMode: 'payday',
+    });
+  });
+
+  test('throws when Supabase update fails', async () => {
+    const client = makeHouseholdClient({
+      tables: {
+        householdSettings: {
+          data: { settings: {} },
+          error: null,
+        },
+        householdUpdate: {
+          error: { message: 'permission denied' },
+        },
+      },
+    });
+
+    await expect(
+      updateHouseholdSetup(client, 'hh-1', { settings: { setupDone: true } }),
+    ).rejects.toThrow('permission denied');
   });
 });
 

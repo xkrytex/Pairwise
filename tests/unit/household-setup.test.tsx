@@ -32,9 +32,27 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
     payday: 25,
     timezone: 'Asia/Jakarta',
     role: 'admin',
+    settings: {
+      setupDone: true,
+      savePct: 20,
+      windfallPct: 50,
+      periodMode: 'payday',
+    },
     members: [
-      { userId: 'user-1', displayName: 'Suami', role: 'admin' },
-      { userId: 'user-2', displayName: 'Istri', role: 'member' },
+      {
+        userId: 'user-1',
+        displayName: 'Suami',
+        role: 'admin',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+      },
+      {
+        userId: 'user-2',
+        displayName: 'Istri',
+        role: 'member',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+      },
     ],
     ...overrides,
   };

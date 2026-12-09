@@ -6,19 +6,17 @@ import {
 } from '@supabase/supabase-js';
 import { getSupabase } from '../lib/supabase';
 import { extractErrorMessage, isNetworkError } from '../sync/transport';
-import type { HouseholdMember, HouseholdRole } from './household';
+import {
+  mapHouseholdMemberRow,
+  type HouseholdMember,
+  type HouseholdMemberRow,
+} from './household';
 
 export type MemberResult<T = object> =
   | ({ ok: true } & T)
   | { ok: false; message: string };
 
 export type MemberSupabaseClient = Pick<SupabaseClient, 'functions' | 'from'>;
-
-type MemberListRow = {
-  user_id: string;
-  display_name: string;
-  role: string;
-};
 
 type ManageMembersRequestBody =
   | {
@@ -54,10 +52,6 @@ const MEMBER_ERROR_MESSAGES: Record<string, string> = {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function toHouseholdRole(value: string): HouseholdRole {
-  return value === 'admin' ? 'admin' : 'member';
 }
 
 function mapMemberErrorCode(code: string): string {
@@ -201,17 +195,13 @@ export async function listMembers(
 ): Promise<HouseholdMember[]> {
   const { data, error } = await client
     .from('household_members')
-    .select('user_id, display_name, role')
+    .select('user_id, display_name, role, income_kind, monthly_allowance')
     .eq('household_id', householdId);
 
   if (error) {
     throw new Error(error.message);
   }
 
-  const rows = Array.isArray(data) ? (data as MemberListRow[]) : [];
-  return rows.map((row) => ({
-    userId: row.user_id,
-    displayName: row.display_name,
-    role: toHouseholdRole(row.role),
-  }));
+  const rows = Array.isArray(data) ? (data as HouseholdMemberRow[]) : [];
+  return rows.map(mapHouseholdMemberRow);
 }

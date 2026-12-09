@@ -22,7 +22,8 @@ export type WalletKind =
   | 'gold'
   | 'receivable'
   | 'debt'
-  | 'arisan';
+  | 'arisan'
+  | 'holding';
 
 export type WalletRow = SyncMetaColumns & {
   name: string;

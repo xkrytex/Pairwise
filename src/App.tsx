@@ -427,6 +427,7 @@ export function App() {
     <AppShell
       household={activeHousehold}
       currentUserId={user.id}
+      userEmail={user.email ?? null}
       onHouseholdUpdated={refreshHousehold}
       onSignedOut={handleSignedOut}
     />

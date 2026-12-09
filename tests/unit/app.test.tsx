@@ -6,6 +6,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createDatabase, type AppDatabase } from '../../src/db/database';
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   updateHouseholdSetup: vi.fn(),
   createMember: vi.fn(),
   resetMemberPassword: vi.fn(),
+  listMembers: vi.fn(),
   signOut: vi.fn(),
   startSession: vi.fn(),
   signIn: vi.fn(),
@@ -51,6 +53,7 @@ vi.mock('../../src/household/household', () => ({
 vi.mock('../../src/household/members', () => ({
   createMember: mocks.createMember,
   resetMemberPassword: mocks.resetMemberPassword,
+  listMembers: mocks.listMembers,
 }));
 
 vi.mock('../../src/auth/session', () => ({
@@ -138,6 +141,7 @@ beforeEach(() => {
     userId: 'user-2',
   });
   mocks.resetMemberPassword.mockReset().mockResolvedValue({ ok: true });
+  mocks.listMembers.mockReset().mockResolvedValue([]);
   mocks.signOut.mockReset().mockResolvedValue({ ok: true });
   mocks.startSession.mockReset().mockImplementation(() => stopSessionSpy);
   mocks.signIn.mockReset().mockResolvedValue({ ok: true });
@@ -340,20 +344,22 @@ describe('App', () => {
     expect(stopSessionSpy).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Atur' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah anggota' }));
 
-    fireEvent.change(screen.getByLabelText('Nama tampilan anggota'), {
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Nama'), {
       target: { value: 'Istri' },
     });
-    fireEvent.change(screen.getByLabelText('Email anggota'), {
+    fireEvent.change(within(dialog).getByLabelText('Email'), {
       target: { value: 'istri@example.com' },
     });
-    fireEvent.change(screen.getByLabelText('Kata sandi awal'), {
+    fireEvent.change(within(dialog).getByLabelText('Kata sandi sementara'), {
       target: { value: 'SandiKuat123' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Buat akun' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Buat akun' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Istri (member)')).toBeTruthy();
+      expect(screen.getByText('Istri')).toBeTruthy();
     });
 
     // Flush passive effects so any unintended startSession restart runs before asserting.

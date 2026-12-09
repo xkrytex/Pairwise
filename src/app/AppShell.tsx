@@ -1,11 +1,10 @@
 import { useContext } from 'react';
-import { HouseholdSetup } from '../dev/HouseholdSetup';
 import type { Household } from '../household/household';
 import { History } from '../screens/History';
 import { Home } from '../screens/Home';
+import { Settings } from '../screens/Settings';
 import { Wallets } from '../screens/Wallets';
 import { RecordSheet } from '../sheets/RecordSheet';
-import { Icon } from '../ui/icons';
 import {
   Hero,
   SheetProvider,
@@ -22,6 +21,7 @@ import {
 export type AppShellProps = {
   household: Household;
   currentUserId: string;
+  userEmail?: string | null;
   onHouseholdUpdated: () => Promise<void> | void;
   onSignedOut: () => void;
 };
@@ -29,9 +29,11 @@ export type AppShellProps = {
 function AppShellContent({
   household,
   currentUserId,
+  userEmail,
   onHouseholdUpdated,
+  onSignedOut,
 }: AppShellProps) {
-  const { state, params, goTab, push, back } = useNavigation();
+  const { state, params, goTab, push } = useNavigation();
   const { openSheet, closeSheet } = useSheet();
 
   const topStack = state.stack[state.stack.length - 1];
@@ -70,33 +72,13 @@ function AppShellContent({
 
     if (topStack === 'settings') {
       return (
-        <>
-          <header className="topbar">
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label="Kembali"
-              onClick={back}
-            >
-              <Icon name="back" />
-            </button>
-            <div className="tt">
-              <h1
-                tabIndex={-1}
-                className="screen-title"
-                style={{ fontSize: '1.5rem', fontWeight: 800 }}
-              >
-                Atur
-              </h1>
-            </div>
-          </header>
-          <div className="pad">
-            <HouseholdSetup
-              household={household}
-              onHouseholdUpdated={onHouseholdUpdated}
-            />
-          </div>
-        </>
+        <Settings
+          household={household}
+          currentUserId={currentUserId}
+          userEmail={userEmail}
+          onHouseholdUpdated={onHouseholdUpdated}
+          onSignedOut={onSignedOut}
+        />
       );
     }
 

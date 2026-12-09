@@ -151,7 +151,8 @@ h1, h2, .headline, .big { text-wrap: balance; }
 .row .full { grid-column: 1 / -1; display: block; }
 .cstat { display: block; font-size: .875rem; margin-top: .375rem; color: var(--muted); }
 .rowbtn { border: 0; background: none; text-align: left; border-radius: 0; color: inherit; }
-.rowbtn .chev { color: var(--muted); }
+.rowbtn .rgt { display: inline-flex; align-items: center; justify-content: flex-end; gap: .375rem; }
+.rowbtn .chev { width: 1.125rem; height: 1.125rem; flex: none; color: var(--muted); }
 .name { font-weight: 700; display: block; }
 .amt { display: block; font-weight: 500; }
 .meta { font-size: .875rem; color: var(--muted); display: block; }
@@ -290,8 +291,11 @@ h1, h2, .headline, .big { text-wrap: balance; }
 .confirm[hidden] { display: none; }
 .alloc-list { margin: 0 0 1rem; }
 .toast { position: fixed; left: 50%; bottom: 5.5rem; width: min(calc(100% - 2rem), 28rem); background: var(--ink); color: var(--surface); padding: .875rem 1rem; border-radius: .875rem; font-size: .9375rem; z-index: 4; opacity: 0; transform: translate(-50%, .5rem); transition: opacity .25s, transform .25s; pointer-events: none; }
-.toast.on { opacity: 1; transform: translate(-50%, 0); }
+.toast.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 .toast.low { bottom: auto; top: 1rem; }
+.toast-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.toast-msg { min-width: 0; flex: 1; }
+.toast-act { border: 0; background: none; color: inherit; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; min-height: 2.75rem; padding: .25rem .5rem; flex: none; white-space: nowrap; }
 
 /* login */
 .login-hero { padding: 3rem 1.25rem 2rem; }
@@ -302,6 +306,7 @@ h1, h2, .headline, .big { text-wrap: balance; }
   .headline { font-size: 1.5rem; }
   .row { grid-template-columns: 1fr; }
   .row .rgt { text-align: left; white-space: normal; }
+  .rowbtn .rgt { justify-content: flex-start; }
   .seg-ctl { flex-wrap: wrap; }
   .seg-ctl button { flex: 1 1 auto; }
   .urow { grid-template-columns: 1fr auto; }

@@ -116,6 +116,7 @@ export function Sheet({
 }: SheetProps) {
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
+  const prevFocusKeyRef = useRef(focusKey);
   const activeOpenerRef = useRef<HTMLElement | null>(null);
   const activeRestoreKeyRef = useRef<string | null>(null);
   const lastOutsideFocusRef = useRef<HTMLElement | null>(null);
@@ -191,10 +192,21 @@ export function Sheet({
         restoreKey ??
         resolvedOpener?.dataset.restore ??
         lastRestoreKeyRef.current;
+    } else if (prevFocusKeyRef.current === focusKey) {
+      if (opener) {
+        activeOpenerRef.current = opener;
+        activeRestoreKeyRef.current =
+          restoreKey ?? opener.dataset.restore ?? activeRestoreKeyRef.current;
+      }
+      setInert(sheetEl, false);
+      setInert(appRoot, true);
+      return;
     }
 
+    prevFocusKeyRef.current = focusKey;
     setInert(sheetEl, false);
     setInert(appRoot, true);
+    sheetEl.scrollTop = 0;
 
     const autoFocusCandidate = sheetEl.querySelector<HTMLElement>(
       '[data-autofocus]',
@@ -316,21 +328,36 @@ export type SheetProviderProps = {
 
 export function SheetProvider({ children }: SheetProviderProps) {
   const [state, setState] = useState<ActiveSheetState | null>(null);
-  const isOpenRef = useRef(false);
-  const pushedHistoryRef = useRef(false);
+  const sheetTokenRef = useRef(0);
+  const renderKeyRef = useRef(0);
+  const activeTokenRef = useRef<number | null>(null);
+  const pendingBackCancelRef = useRef<(() => void) | null>(null);
+  const pendingBacksRef = useRef(0);
 
   const closeInternal = useCallback((fromPopstate: boolean) => {
-    if (!isOpenRef.current) {
+    if (activeTokenRef.current === null) {
       return;
     }
-    isOpenRef.current = false;
-    if (!fromPopstate && pushedHistoryRef.current) {
-      pushedHistoryRef.current = false;
-      window.history.back();
-    } else {
-      pushedHistoryRef.current = false;
-    }
+    activeTokenRef.current = null;
     setState(null);
+
+    if (fromPopstate || pendingBackCancelRef.current !== null) {
+      return;
+    }
+
+    // Defer history.back() by a microtask so synchronous closeSheet(); openSheet() reuses the entry.
+    let cancelled = false;
+    pendingBackCancelRef.current = () => {
+      cancelled = true;
+    };
+    queueMicrotask(() => {
+      if (cancelled) {
+        return;
+      }
+      pendingBackCancelRef.current = null;
+      pendingBacksRef.current += 1;
+      window.history.back();
+    });
   }, []);
 
   const closeSheet = useCallback(() => {
@@ -339,7 +366,9 @@ export function SheetProvider({ children }: SheetProviderProps) {
 
   const openSheet = useCallback(
     (node: ReactNode, opener?: HTMLElement, titleId = SHEET_TITLE_ID) => {
-      if (!isOpenRef.current) {
+      const nextRenderKey = ++renderKeyRef.current;
+
+      if (activeTokenRef.current === null) {
         const active =
           opener ??
           (document.activeElement instanceof HTMLElement &&
@@ -347,13 +376,21 @@ export function SheetProvider({ children }: SheetProviderProps) {
           document.activeElement !== document.documentElement
             ? document.activeElement
             : null);
-        window.history.pushState({ pairwiseSheet: true }, '');
-        pushedHistoryRef.current = true;
-        isOpenRef.current = true;
+        const token = ++sheetTokenRef.current;
+
+        if (pendingBackCancelRef.current !== null) {
+          pendingBackCancelRef.current();
+          pendingBackCancelRef.current = null;
+          window.history.replaceState({ pairwiseSheet: token }, '');
+        } else {
+          window.history.pushState({ pairwiseSheet: token }, '');
+        }
+
+        activeTokenRef.current = token;
         setState({
           content: node,
           titleId,
-          renderKey: 1,
+          renderKey: nextRenderKey,
           opener: active,
           restoreKey: active?.dataset.restore ?? null,
         });
@@ -366,7 +403,7 @@ export function SheetProvider({ children }: SheetProviderProps) {
               ...prev,
               content: node,
               titleId,
-              renderKey: prev.renderKey + 1,
+              renderKey: nextRenderKey,
             }
           : null,
       );
@@ -375,26 +412,45 @@ export function SheetProvider({ children }: SheetProviderProps) {
   );
 
   useEffect(() => {
-    const onPopState = () => {
-      if (isOpenRef.current) {
+    const onPopState = (event: PopStateEvent) => {
+      const activeToken = activeTokenRef.current;
+      const eventToken =
+        event.state &&
+        typeof event.state === 'object' &&
+        'pairwiseSheet' in event.state
+          ? (event.state as { pairwiseSheet?: unknown }).pairwiseSheet
+          : undefined;
+
+      if (activeToken !== null && eventToken === activeToken) {
+        return;
+      }
+      if (pendingBacksRef.current > 0) {
+        pendingBacksRef.current -= 1;
+        return;
+      }
+      if (activeToken !== null) {
         closeInternal(true);
       }
     };
     window.addEventListener('popstate', onPopState);
     return () => {
       window.removeEventListener('popstate', onPopState);
-      isOpenRef.current = false;
-      pushedHistoryRef.current = false;
+      pendingBackCancelRef.current?.();
+      pendingBackCancelRef.current = null;
+      pendingBacksRef.current = 0;
+      activeTokenRef.current = null;
     };
   }, [closeInternal]);
+
+  const isOpen = state !== null;
 
   const contextValue = useMemo<SheetContextValue>(
     () => ({
       openSheet,
       closeSheet,
-      isOpen: state !== null,
+      isOpen,
     }),
-    [openSheet, closeSheet, state],
+    [openSheet, closeSheet, isOpen],
   );
 
   return (

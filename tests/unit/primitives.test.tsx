@@ -190,7 +190,10 @@ describe('Sheet', () => {
     await user.click(trigger);
 
     expect(pushStateSpy).toHaveBeenCalledTimes(1);
-    expect(pushStateSpy).toHaveBeenCalledWith({ pairwiseSheet: true }, '');
+    expect(pushStateSpy).toHaveBeenCalledWith(
+      { pairwiseSheet: expect.any(Number) },
+      '',
+    );
 
     const appRoot = document.getElementById('app-root')!;
     const dialog = screen.getByRole('dialog');
@@ -216,6 +219,181 @@ describe('Sheet', () => {
     expect(backSpy).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it('keeps newly opened sheet open across synchronous closeSheet(); openSheet() and delayed async popstate', async () => {
+    const user = userEvent.setup();
+    const pushStateSpy = vi.spyOn(window.history, 'pushState');
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+
+    function RaceHarness() {
+      const { openSheet, closeSheet } = useSheet();
+      return (
+        <div id="app-root">
+          <button
+            type="button"
+            onClick={(e) =>
+              openSheet(
+                <>
+                  <h2 id="sheetTitle">Sheet Awal</h2>
+                  <button type="button" onClick={closeSheet}>
+                    Tutup Awal
+                  </button>
+                </>,
+                e.currentTarget,
+              )
+            }
+          >
+            Buka Awal
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              closeSheet();
+              openSheet(
+                <>
+                  <h2 id="sheetTitle">Sheet Baru Sinkron</h2>
+                  <button type="button" onClick={closeSheet}>
+                    Tutup Baru
+                  </button>
+                </>,
+                e.currentTarget,
+              );
+            }}
+          >
+            Tutup Lalu Buka
+          </button>
+          <button
+            type="button"
+            onClick={(e) =>
+              openSheet(
+                <>
+                  <h2 id="sheetTitle">Sheet Setelah Back</h2>
+                  <button type="button" onClick={closeSheet}>
+                    Tutup Setelah Back
+                  </button>
+                </>,
+                e.currentTarget,
+              )
+            }
+          >
+            Buka Baru
+          </button>
+        </div>
+      );
+    }
+
+    render(
+      <SheetProvider>
+        <RaceHarness />
+      </SheetProvider>,
+    );
+
+    // Case 1: synchronous closeSheet(); openSheet(...) cancels pending back and reuses history entry.
+    await user.click(screen.getByRole('button', { name: 'Buka Awal' }));
+    expect(pushStateSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tutup Lalu Buka' }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(pushStateSpy).toHaveBeenCalledTimes(1);
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      { pairwiseSheet: expect.any(Number) },
+      '',
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Sheet Baru Sinkron' }),
+    ).toBeTruthy();
+
+    // Case 2: back() already ran, new sheet opens, then delayed popstate from the older back arrives.
+    await user.click(screen.getByRole('button', { name: 'Tutup Baru' }));
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Buka Baru' }));
+    expect(
+      screen.getByRole('heading', { name: 'Sheet Setelah Back' }),
+    ).toBeTruthy();
+
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    expect(
+      screen.getByRole('heading', { name: 'Sheet Setelah Back' }),
+    ).toBeTruthy();
+
+    // Subsequent user back still closes the newer sheet.
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('resets scrollTop to 0 when opening and when swapping sheet content', async () => {
+    const user = userEvent.setup();
+
+    function ScrollHarness() {
+      const { openSheet, closeSheet } = useSheet();
+      return (
+        <div id="app-root">
+          <button
+            type="button"
+            onClick={(e) =>
+              openSheet(
+                <>
+                  <h2 id="sheetTitle">Panjang Satu</h2>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSheet(
+                        <>
+                          <h2 id="sheetTitle">Panjang Dua</h2>
+                          <button type="button" onClick={closeSheet}>
+                            Tutup
+                          </button>
+                        </>,
+                      )
+                    }
+                  >
+                    Tukar Isi
+                  </button>
+                </>,
+                e.currentTarget,
+              )
+            }
+          >
+            Buka Scroll
+          </button>
+        </div>
+      );
+    }
+
+    render(
+      <SheetProvider>
+        <ScrollHarness />
+      </SheetProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Buka Scroll' }));
+    const dialog = screen.getByRole('dialog');
+    dialog.scrollTop = 180;
+    expect(dialog.scrollTop).toBe(180);
+
+    await user.click(screen.getByRole('button', { name: 'Tukar Isi' }));
+    expect(screen.getByRole('heading', { name: 'Panjang Dua' })).toBeTruthy();
+    expect(dialog.scrollTop).toBe(0);
+
+    dialog.scrollTop = 120;
+    await user.click(screen.getByRole('button', { name: 'Tutup' }));
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent('popstate', { state: null }));
+    });
+    await user.click(screen.getByRole('button', { name: 'Buka Scroll' }));
+    expect(screen.getByRole('dialog').scrollTop).toBe(0);
   });
 });
 
@@ -487,6 +665,9 @@ describe('Row', () => {
     expect(btn.classList.contains('row')).toBe(true);
     expect(btn.classList.contains('rowbtn')).toBe(true);
     expect(btn.getAttribute('data-restore')).toBe('tx-bakso');
+    const chev = btn.querySelector('svg.chev');
+    expect(chev).not.toBeNull();
+    expect(chev?.getAttribute('aria-hidden')).toBe('true');
 
     const matched = screen.getByRole('button', {
       name: /Bakso.*Rp25\.000/,
@@ -495,6 +676,23 @@ describe('Row', () => {
 
     await user.click(btn);
     expect(clickSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders .more class and chevron icon when more={true}', () => {
+    render(
+      <Row
+        title="Riwayat lengkap"
+        meta="12 catatan periode ini"
+        onClick={() => {}}
+        more
+      />,
+    );
+
+    const btn = screen.getByRole('button', { name: /Riwayat lengkap/ });
+    expect(btn.classList.contains('row')).toBe(true);
+    expect(btn.classList.contains('rowbtn')).toBe(true);
+    expect(btn.classList.contains('more')).toBe(true);
+    expect(btn.querySelector('svg.chev')).not.toBeNull();
   });
 
   it('renders a non-button .row with extra slot when onClick is omitted', () => {
@@ -571,6 +769,27 @@ describe('Chips, SegmentedControl, Card, Notice, Hero, DangerQuiet, Confirm', ()
 
     await user.click(screen.getByRole('button', { name: 'Gelap' }));
     expect(onChangeSpy).toHaveBeenCalledWith('dark');
+  });
+
+  it('supports SegmentedControl labelledBy without label', () => {
+    render(
+      <>
+        <h2 id="segHeading">Penghasilanmu</h2>
+        <SegmentedControl
+          labelledBy="segHeading"
+          options={[
+            { value: 'tetap', label: 'Gaji tetap' },
+            { value: 'tentu', label: 'Tidak tentu' },
+          ]}
+          value="tetap"
+          onChange={() => {}}
+        />
+      </>,
+    );
+
+    const group = screen.getByRole('group', { name: 'Penghasilanmu' });
+    expect(group.getAttribute('aria-labelledby')).toBe('segHeading');
+    expect(group.hasAttribute('aria-label')).toBe(false);
   });
 
   it('renders Card, Notice, Hero, DangerQuiet and Confirm with prototype classes', async () => {

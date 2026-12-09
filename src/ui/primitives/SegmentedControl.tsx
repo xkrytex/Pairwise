@@ -6,13 +6,14 @@ export type SegmentedOption<T extends string = string> = {
 };
 
 export type SegmentedControlProps<T extends string = string> = {
-  label: string;
-  labelledBy?: string;
   options: ReadonlyArray<SegmentedOption<T>>;
   value: T;
   onChange: (value: T) => void;
   className?: string;
-};
+} & (
+  | { label: string; labelledBy?: never }
+  | { label?: string; labelledBy: string }
+);
 
 export function SegmentedControl<T extends string = string>({
   label,

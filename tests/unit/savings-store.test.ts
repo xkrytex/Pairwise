@@ -281,12 +281,17 @@ describe('savings/store annual costs', () => {
     expect(planBefore.annualSetThisPeriod).toBe(false);
     expect(planBefore.pendingIncome?.annualAmount).toBe(277_000n);
 
+    await db.outbox.clear();
     const total = await setAsideAnnual(db, HOUSEHOLD_ID, {
       incomeTx,
       today: TODAY,
       paidBy: ADMIN_ID,
     });
     expect(total).toBe(277_000n);
+    const setAsideOutbox = await db.outbox.toArray();
+    expect(
+      setAsideOutbox.filter((e) => e.table === 'transactions'),
+    ).toHaveLength(3);
 
     const transfers = (await db.transactions.toArray()).filter(
       (tx) => tx.kind === 'transfer' && tx.parent_id === incomeTx.id,
@@ -312,6 +317,7 @@ describe('savings/store annual costs', () => {
       deadline: '2027-03',
       collected: 300_000n,
     });
+    await db.outbox.clear();
     const payRes = await payAnnual(db, HOUSEHOLD_ID, {
       goal: stnkWith300,
       amount: 450_000n,
@@ -325,6 +331,12 @@ describe('savings/store annual costs', () => {
       shortfall: 150_000n,
       nextDeadline: '2028-03',
     });
+    const payOutbox = await db.outbox.toArray();
+    expect(payOutbox.map((e) => e.table)).toEqual([
+      'transactions',
+      'transactions',
+      'goals',
+    ]);
 
     const refreshedStnk = (await db.goals.get(stnk.id))!;
     expect(refreshedStnk.deadline).toBe('2028-03');
@@ -427,18 +439,27 @@ describe('savings/store goals and useSavingsData', () => {
       }),
     );
 
-    // Deleting school with 400k balance moves transactions into emergency.
+    // Give school a non-zero opening_amount so deleteGoal must move both transactions AND opening_amount.
+    await db.goals.update(school.id, { opening_amount: '250000' });
+    await db.outbox.clear();
+
+    // Deleting school with 650k balance (250k opening + 400k transfers) moves both into emergency.
     await expect(deleteGoal(db, school.id, null)).rejects.toThrow();
     await deleteGoal(db, school.id, emergency.id);
+
+    const deleteOutbox = await db.outbox.toArray();
+    expect(deleteOutbox.filter((e) => e.table === 'transactions')).toHaveLength(2);
+    expect(deleteOutbox.filter((e) => e.table === 'goals')).toHaveLength(2);
 
     const wallets = await db.wallets.toArray();
     const saveIds = new Set(
       wallets.filter((w) => w.kind === 'savings').map((w) => w.id),
     );
     const updatedEmergency = (await db.goals.get(emergency.id))!;
+    expect(updatedEmergency.opening_amount).toBe('250000');
     expect(
       goalBalance(updatedEmergency, await db.transactions.toArray(), saveIds),
-    ).toBe(400_000n);
+    ).toBe(650_000n);
   });
 
   test('useSavingsData excludes annual goals from goals list and excludes paid-off debts', async () => {

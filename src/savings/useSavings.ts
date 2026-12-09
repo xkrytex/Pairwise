@@ -177,25 +177,29 @@ export function computeSavingsData(input: ComputeSavingsInput): SavingsData {
   const holdingWallets = sortWallets(
     activeWallets.filter((w) => w.kind === 'holding'),
   );
-  const irregularMember = input.household.members.find(
-    (m) => m.incomeKind === 'irregular',
-  );
   let holding: HoldingSummary | null = null;
-  if (holdingWallets.length > 0 && irregularMember) {
+  if (holdingWallets.length > 0) {
     const wallet = holdingWallets[0];
-    const balance = walletBalance(wallet, activeTxs);
-    const monthlyAllowance = irregularMember.monthlyAllowance ?? 0n;
-    const targetMonths = 3;
-    const monthsCovered =
-      monthlyAllowance > 0n ? Number(balance) / Number(monthlyAllowance) : 0;
-    holding = {
-      wallet,
-      balance,
-      monthlyAllowance,
-      targetMonths,
-      monthsCovered,
-      ownerName: irregularMember.displayName,
-    };
+    const ownerMember =
+      (wallet.owner_user_id !== null
+        ? input.household.members.find((m) => m.userId === wallet.owner_user_id)
+        : undefined) ??
+      input.household.members.find((m) => m.incomeKind === 'irregular');
+    if (ownerMember) {
+      const balance = walletBalance(wallet, activeTxs);
+      const monthlyAllowance = ownerMember.monthlyAllowance ?? 0n;
+      const targetMonths = 3;
+      const monthsCovered =
+        monthlyAllowance > 0n ? Number(balance) / Number(monthlyAllowance) : 0;
+      holding = {
+        wallet,
+        balance,
+        monthlyAllowance,
+        targetMonths,
+        monthsCovered,
+        ownerName: ownerMember.displayName,
+      };
+    }
   }
 
   const debts: SavingsDebtItem[] = input.debts

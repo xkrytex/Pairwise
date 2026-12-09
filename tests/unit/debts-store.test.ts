@@ -205,4 +205,18 @@ describe('debts/store', () => {
     const txs = await db.transactions.toArray();
     expect(debtRemaining(debt, txs)).toBe(500_000n);
   });
+
+  test('createDebt rejects promise longer than 60 characters to match DB constraint', async () => {
+    await expect(
+      createDebt(db, HOUSEHOLD_ID, {
+        direction: 'owe',
+        name: 'Kak Dewi',
+        amount: 100_000n,
+        walletId: bcaWallet.id,
+        promise: 'a'.repeat(61),
+        paidBy: USER_A,
+        occurredOn: '2026-12-08',
+      }),
+    ).rejects.toThrow(/60/);
+  });
 });

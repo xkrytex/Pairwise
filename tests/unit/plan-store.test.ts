@@ -1357,6 +1357,34 @@ describe('usePlanData and computePlanData', () => {
     expect(saved.loan_principal).toBe('16000000');
     expect(saved.loan_total_count).toBe(24);
 
+    const cleared = await saveRule(db, HOUSEHOLD_ID, {
+      id: saved.id,
+      name: 'Cicilan motor',
+      amount: 850_000n,
+      dayOfMonth: 18,
+      walletId: 'w-bca',
+      isSubscription: false,
+      remainingCount: null,
+      loanPrincipal: null,
+      loanTotalCount: null,
+    });
+    expect(cleared.remaining_count).toBeNull();
+    expect(cleared.loan_principal).toBeNull();
+    expect(cleared.loan_total_count).toBeNull();
+
+    // Restore installment fields for computePlanData check below.
+    const restored = await saveRule(db, HOUSEHOLD_ID, {
+      id: saved.id,
+      name: 'Cicilan motor',
+      amount: 850_000n,
+      dayOfMonth: 18,
+      walletId: 'w-bca',
+      isSubscription: false,
+      remainingCount: 14,
+      loanPrincipal: 16_000_000n,
+      loanTotalCount: 24,
+    });
+
     const household = makeHousehold();
     const holdingWallet = makeWallet('w-hold', 'Penampung Sari', 'holding');
     const bca = makeWallet('w-bca', 'BCA', 'bank');
@@ -1383,7 +1411,7 @@ describe('usePlanData and computePlanData', () => {
       wallets: [bca, holdingWallet],
       categories: [windfallCat],
       goals: [annual],
-      recurringRules: [saved],
+      recurringRules: [restored],
       transactions: [holdingIncome],
       budgets: [],
       periodCloses: [],
@@ -1406,7 +1434,7 @@ describe('usePlanData and computePlanData', () => {
       wallets: [bca, holdingWallet],
       categories: [windfallCat],
       goals: [annual],
-      recurringRules: [saved],
+      recurringRules: [restored],
       transactions: [windfallIncome],
       budgets: [],
       periodCloses: [],

@@ -28,8 +28,8 @@ export async function createDebt(
   }
 
   const trimmedPromise = args.promise?.trim() ?? '';
-  if (trimmedPromise.length > 200) {
-    throw new Error('Debt promise must be at most 200 characters.');
+  if (trimmedPromise.length > 60) {
+    throw new Error('Debt promise must be at most 60 characters.');
   }
 
   const nowMs = Date.now();

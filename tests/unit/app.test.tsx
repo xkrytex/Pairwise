@@ -691,9 +691,10 @@ describe('App', () => {
     expect(document.title).toBe('Rencana · Pairwise');
 
     fireEvent.click(screen.getByRole('button', { name: 'Tabungan' }));
-    expect(
-      screen.getByText('Tujuan tabungan hadir di pembaruan berikutnya.'),
-    ).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Tabungan' })).toBeTruthy();
+      expect(screen.getByText('Utang dan piutang')).toBeTruthy();
+    });
     expect(document.title).toBe('Tabungan · Pairwise');
 
     fireEvent.click(screen.getByRole('button', { name: 'Laporan' }));

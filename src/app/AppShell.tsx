@@ -4,6 +4,7 @@ import { ClosePeriod } from '../screens/ClosePeriod';
 import { History } from '../screens/History';
 import { Home } from '../screens/Home';
 import { Plan } from '../screens/Plan';
+import { Savings } from '../screens/Savings';
 import { Settings } from '../screens/Settings';
 import { Wallets } from '../screens/Wallets';
 import { RecordSheet } from '../sheets/RecordSheet';
@@ -106,11 +107,10 @@ function AppShellContent({
 
     if (state.tab === 'save') {
       return (
-        <Hero title="Tabungan" tone="save" onSettings={() => push('settings')}>
-          <p className="lead">
-            Tujuan tabungan hadir di pembaruan berikutnya.
-          </p>
-        </Hero>
+        <Savings
+          household={household}
+          currentUserId={currentUserId}
+        />
       );
     }
 

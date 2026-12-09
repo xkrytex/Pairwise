@@ -1,0 +1,771 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { getAppDatabase, notifySyncWrite } from '../auth/session';
+import type { AppDatabase } from '../db/database';
+import { seedCategories } from '../household/defaults';
+import {
+  updateHouseholdSetup,
+  type Household,
+  type HouseholdSupabaseClient,
+  type IncomeKind,
+} from '../household/household';
+import { formatRupiah, parseRupiah } from '../lib/money';
+import { getSupabase } from '../lib/supabase';
+import { writeLocal } from '../sync/local-write';
+import { toAmount, type WalletKind, type WalletRow } from '../sync/tables';
+import { extractErrorMessage, isNetworkError } from '../sync/transport';
+import {
+  AmountField,
+  Hero,
+  SegmentedControl,
+  useToast,
+} from '../ui/primitives';
+
+export type SetupProps = {
+  household: Household;
+  currentUserId?: string;
+  onCompleted?: () => Promise<void> | void;
+  db?: AppDatabase;
+  client?: HouseholdSupabaseClient;
+};
+
+type SetupStepMeta = {
+  title: string;
+  lead: string;
+  fact: readonly [string, string, string];
+};
+
+type WalletDraft = {
+  key: string;
+  name: string;
+  bal: string;
+};
+
+const SETUP_STEPS: ReadonlyArray<SetupStepMeta> = [
+  {
+    title: 'Uang masuk',
+    lead: 'Dari sini Pairwise tahu kapan periode dimulai dan berapa yang bisa dibagi.',
+    fact: [
+      'Kenaikan gaji paling mudah habis tanpa terasa.',
+      'Dalam satu penelitian, karyawan yang sejak awal berjanji menaikkan porsi tabungan setiap gaji naik, rata-rata tabungannya naik dari 3,5% menjadi 13,6% gaji dalam 40 bulan. Saat gajimu naik, naikkan juga porsi tabungan sebelum terbiasa dengan gaji baru.',
+      'Thaler dan Benartzi, Journal of Political Economy, 2004.',
+    ],
+  },
+  {
+    title: 'Dompet',
+    lead: 'Rekening, e-wallet, dan uang tunai yang dipakai belanja. Tulis saldonya hari ini.',
+    fact: [
+      'Bayar tanpa uang tunai terasa lebih ringan, padahal uangnya sama.',
+      'Dalam satu penelitian, orang yang membayar dengan kartu kredit berani menawar hingga dua kali lipat dibanding yang membayar tunai. Masukkan e-wallet dan kartu ke daftar dompet, lalu catat juga belanja dari sana.',
+      'Prelec dan Simester, Marketing Letters, 2001.',
+    ],
+  },
+  {
+    title: 'Tabungan',
+    lead: 'Porsi yang disisihkan setiap uang masuk, sebelum dipakai.',
+    fact: [
+      'Tabungan yang disisihkan otomatis jauh lebih sering terjadi.',
+      'Di satu perusahaan, setelah karyawan baru otomatis didaftarkan ke program tabungan, jumlah yang ikut menabung naik 48 poin persen, padahal aturan programnya sama. Pairwise menyisihkan porsi ini setiap uang masuk dicatat. Menurunkan porsi berarti memilih menabung lebih sedikit.',
+      'Madrian dan Shea, Quarterly Journal of Economics, 2001.',
+    ],
+  },
+];
+
+const OFFLINE_FINISH_ERROR =
+  'Penyiapan awal butuh internet sekali. Sambungkan HP lalu tekan lagi.';
+const DEFAULT_SAVE_PCT = 20;
+const MIN_SAVE_PCT = 0;
+const MAX_SAVE_PCT = 50;
+
+export function inferWalletKind(name: string): WalletKind {
+  if (/\b(bank|bca|bri|bni|mandiri|jago)\b/i.test(name)) {
+    return 'bank';
+  }
+  if (/\b(gopay|ovo|dana|shopeepay)\b/i.test(name)) {
+    return 'ewallet';
+  }
+  return 'cash';
+}
+
+function makeWalletDraft(name = '', bal = ''): WalletDraft {
+  return {
+    key: crypto.randomUUID(),
+    name,
+    bal,
+  };
+}
+
+function sortWallets(rows: WalletRow[]): WalletRow[] {
+  return [...rows].sort((a, b) => {
+    if (a.sort_order !== b.sort_order) {
+      return a.sort_order - b.sort_order;
+    }
+    return a.created_at.localeCompare(b.created_at);
+  });
+}
+
+function parsePaydayDay(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const day = Number(trimmed);
+  return day >= 1 && day <= 31 ? day : null;
+}
+
+export function Setup({
+  household,
+  currentUserId,
+  onCompleted,
+  db: dbProp,
+  client: clientProp,
+}: SetupProps) {
+  const db = dbProp ?? getAppDatabase();
+  const { say } = useToast();
+
+  const [step, setStep] = useState(0);
+  const [incomeKind, setIncomeKind] = useState<IncomeKind>('fixed');
+  const [paydayInput, setPaydayInput] = useState(() =>
+    String(household.payday || 25),
+  );
+  const [salaryInput, setSalaryInput] = useState('');
+
+  const [existingWallets, setExistingWallets] = useState<WalletRow[]>([]);
+  const [walletsLoaded, setWalletsLoaded] = useState(false);
+  const [newWallets, setNewWallets] = useState<WalletDraft[] | null>(null);
+
+  const [savePct, setSavePct] = useState(DEFAULT_SAVE_PCT);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const stepTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const prevStepRef = useRef(0);
+  const paydayRef = useRef<HTMLInputElement | null>(null);
+  const salaryRef = useRef<HTMLInputElement | null>(null);
+  const newWalletNameRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const newWalletBalRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const pendingFocusWalletIdxRef = useRef<number | null>(null);
+  const minusBtnRef = useRef<HTMLButtonElement | null>(null);
+  const plusBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  // Track wallets created during a prior failed finish attempt so network retries stay idempotent.
+  const writtenWalletIdsRef = useRef<Map<string, string>>(new Map());
+  const holdingWalletIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void db.wallets
+      .filter((w) => w.household_id === household.id && w.deleted_at === null)
+      .toArray()
+      .then((rows) => {
+        if (!active) {
+          return;
+        }
+        const sorted = sortWallets(rows);
+        setExistingWallets(sorted);
+        setWalletsLoaded(true);
+        setNewWallets((prev) => {
+          if (prev !== null) {
+            return prev;
+          }
+          return sorted.length > 0
+            ? [makeWalletDraft()]
+            : [makeWalletDraft('Rekening utama'), makeWalletDraft('Tunai')];
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [db, household.id]);
+
+  useEffect(() => {
+    if (prevStepRef.current !== step) {
+      prevStepRef.current = step;
+      const view = document.querySelector<HTMLElement>('.view');
+      if (view) {
+        view.scrollTop = 0;
+      }
+      stepTitleRef.current?.focus({ preventScroll: true });
+    }
+  }, [step]);
+
+  useEffect(() => {
+    const idx = pendingFocusWalletIdxRef.current;
+    if (idx !== null) {
+      pendingFocusWalletIdxRef.current = null;
+      newWalletNameRefs.current[idx]?.focus();
+    }
+  }, [newWallets]);
+
+  const currentMeta = SETUP_STEPS[step];
+  const isFixed = incomeKind === 'fixed';
+  const parsedPayday = parsePaydayDay(paydayInput);
+  const payEndHint =
+    parsedPayday !== null && parsedPayday >= 29
+      ? `Bulan yang tidak punya tanggal ${parsedPayday} memakai hari terakhirnya, misalnya 28 Februari.`
+      : null;
+
+  const activeNewWallets = newWallets ?? [];
+  const showFact = !(step === 0 && !isFixed);
+
+  function validateStep(targetStep: number): boolean {
+    if (targetStep === 0) {
+      if (parsedPayday === null) {
+        setError(
+          isFixed
+            ? 'Tanggal gajian harus angka 1 sampai 31.'
+            : 'Tanggal mulai periode harus angka 1 sampai 31.',
+        );
+        paydayRef.current?.focus();
+        return false;
+      }
+      const parsedSalary = parseRupiah(salaryInput);
+      if (parsedSalary === null || parsedSalary <= 0n) {
+        setError(
+          isFixed
+            ? 'Tulis gaji per bulan. Contoh: 8jt.'
+            : 'Tulis penghasilan terkecil sebulan. Contoh: 4jt.',
+        );
+        salaryRef.current?.focus();
+        return false;
+      }
+      return true;
+    }
+
+    if (targetStep === 1) {
+      const hasAnyNamed =
+        existingWallets.length > 0 ||
+        activeNewWallets.some((w) => w.name.trim().length > 0);
+      if (!hasAnyNamed) {
+        setError('Isi minimal satu dompet.');
+        newWalletNameRefs.current[0]?.focus();
+        return false;
+      }
+
+      for (let i = 0; i < activeNewWallets.length; i += 1) {
+        const row = activeNewWallets[i];
+        const name = row.name.trim();
+        const bal = row.bal.trim();
+
+        if (!name && bal.length > 0) {
+          setError('Ada saldo tanpa nama dompet.');
+          newWalletNameRefs.current[i]?.focus();
+          return false;
+        }
+        if (name.length > 60) {
+          setError('Nama dompet maksimal 60 karakter.');
+          newWalletNameRefs.current[i]?.focus();
+          return false;
+        }
+        if (bal.length > 0) {
+          const parsedBal = parseRupiah(bal);
+          if (parsedBal === null || parsedBal < 0n) {
+            setError('Saldo dompet belum terbaca. Contoh: 500rb.');
+            newWalletBalRefs.current[i]?.focus();
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+
+    return true;
+  }
+
+  function handleBack() {
+    if (step === 0 || submitting) {
+      return;
+    }
+    setError('');
+    setStep((prev) => Math.max(0, prev - 1));
+  }
+
+  function handleAddWalletRow() {
+    const nextIdx = activeNewWallets.length;
+    pendingFocusWalletIdxRef.current = nextIdx;
+    setError('');
+    setNewWallets([...activeNewWallets, makeWalletDraft()]);
+  }
+
+  function handleStepPct(delta: number) {
+    const next = Math.max(MIN_SAVE_PCT, Math.min(MAX_SAVE_PCT, savePct + delta));
+    setSavePct(next);
+    if (next <= MIN_SAVE_PCT) {
+      plusBtnRef.current?.focus();
+    } else if (next >= MAX_SAVE_PCT) {
+      minusBtnRef.current?.focus();
+    }
+  }
+
+  async function resolveUserId(
+    client: HouseholdSupabaseClient,
+  ): Promise<string> {
+    if (currentUserId) {
+      return currentUserId;
+    }
+    const adminMember = household.members.find((m) => m.role === 'admin');
+    if (adminMember?.userId) {
+      return adminMember.userId;
+    }
+    if (household.members[0]?.userId) {
+      return household.members[0].userId;
+    }
+    const sessionRes = await client.auth.getSession();
+    return sessionRes.data.session?.user.id ?? '';
+  }
+
+  async function finishSetup() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setError(OFFLINE_FINISH_ERROR);
+      return;
+    }
+
+    const payday = parsePaydayDay(paydayInput);
+    const parsedSalary = parseRupiah(salaryInput);
+    if (payday === null || parsedSalary === null || parsedSalary <= 0n) {
+      setStep(0);
+      validateStep(0);
+      return;
+    }
+
+    setSubmitting(true);
+    setError('');
+
+    try {
+      const client = clientProp ?? getSupabase();
+      const userId = await resolveUserId(client);
+      const adminMember =
+        household.members.find((m) => m.userId === userId) ??
+        household.members.find((m) => m.role === 'admin');
+      const adminName = adminMember?.displayName.trim() || 'Kamu';
+
+      const currentCategories = await db.categories
+        .filter((c) => c.household_id === household.id)
+        .toArray();
+      await seedCategories(db, household.id, currentCategories);
+
+      const currentWallets = await db.wallets
+        .filter((w) => w.household_id === household.id && w.deleted_at === null)
+        .toArray();
+      let nextSortOrder =
+        currentWallets.reduce((max, row) => Math.max(max, row.sort_order), -1) +
+        1;
+      let walletWrites = 0;
+
+      for (const draft of activeNewWallets) {
+        const name = draft.name.trim();
+        if (!name) {
+          continue;
+        }
+        const openingBalance = (
+          draft.bal.trim().length > 0 ? (parseRupiah(draft.bal) ?? 0n) : 0n
+        ).toString();
+        const kind = inferWalletKind(name);
+        const existingId = writtenWalletIdsRef.current.get(draft.key);
+
+        if (existingId) {
+          const prevRow = currentWallets.find((w) => w.id === existingId);
+          if (
+            prevRow &&
+            prevRow.name === name &&
+            prevRow.opening_balance === openingBalance &&
+            prevRow.kind === kind
+          ) {
+            continue;
+          }
+          await writeLocal(db, 'wallets', {
+            id: existingId,
+            household_id: household.id,
+            name,
+            kind,
+            owner_user_id: prevRow?.owner_user_id ?? null,
+            currency: prevRow?.currency ?? 'IDR',
+            opening_balance: openingBalance,
+            reconciled_on: prevRow?.reconciled_on ?? null,
+            sort_order: prevRow?.sort_order ?? nextSortOrder,
+            deleted_at: null,
+            created_at: prevRow?.created_at ?? new Date().toISOString(),
+          });
+          walletWrites += 1;
+          continue;
+        }
+
+        const newId = crypto.randomUUID();
+        writtenWalletIdsRef.current.set(draft.key, newId);
+        await writeLocal(db, 'wallets', {
+          id: newId,
+          household_id: household.id,
+          name,
+          kind,
+          owner_user_id: null,
+          currency: 'IDR',
+          opening_balance: openingBalance,
+          reconciled_on: null,
+          sort_order: nextSortOrder,
+          deleted_at: null,
+          created_at: new Date().toISOString(),
+        });
+        nextSortOrder += 1;
+        walletWrites += 1;
+      }
+
+      if (incomeKind === 'irregular') {
+        const hasHolding =
+          holdingWalletIdRef.current !== null ||
+          currentWallets.some((w) => w.kind === 'holding');
+        if (!hasHolding) {
+          const holdingId = crypto.randomUUID();
+          const holdingName = `Penampung ${adminName}`.slice(0, 60);
+          holdingWalletIdRef.current = holdingId;
+          await writeLocal(db, 'wallets', {
+            id: holdingId,
+            household_id: household.id,
+            name: holdingName,
+            kind: 'holding',
+            owner_user_id: userId || null,
+            currency: 'IDR',
+            opening_balance: '0',
+            reconciled_on: null,
+            sort_order: nextSortOrder,
+            deleted_at: null,
+            created_at: new Date().toISOString(),
+          });
+          walletWrites += 1;
+        }
+      }
+
+      if (walletWrites > 0) {
+        notifySyncWrite();
+      }
+
+      const periodMode = incomeKind === 'fixed' ? 'payday' : 'start_day';
+      await updateHouseholdSetup(
+        client,
+        household.id,
+        {
+          payday,
+          settings: {
+            setupDone: true,
+            savePct,
+            periodMode,
+          },
+        },
+        db,
+      );
+
+      const { error: incomeError } = await client.rpc('set_member_income', {
+        p_household_id: household.id,
+        p_user_id: userId,
+        p_income_kind: incomeKind,
+        p_monthly_allowance:
+          incomeKind === 'irregular' ? parsedSalary.toString() : null,
+      });
+      if (incomeError) {
+        throw incomeError;
+      }
+
+      say('Penyiapan selesai. Catat setiap uang keluar mulai hari ini.');
+      await onCompleted?.();
+    } catch (err) {
+      const raw = extractErrorMessage(err);
+      if (
+        (typeof navigator !== 'undefined' && navigator.onLine === false) ||
+        isNetworkError(err, raw)
+      ) {
+        setError(OFFLINE_FINISH_ERROR);
+      } else {
+        setError('Penyiapan awal gagal disimpan. Coba lagi beberapa saat lagi.');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError('');
+
+    if (!validateStep(step)) {
+      return;
+    }
+
+    if (step < SETUP_STEPS.length - 1) {
+      setStep((prev) => prev + 1);
+      return;
+    }
+
+    void finishSetup();
+  }
+
+  return (
+    <>
+      <Hero
+        title="Penyiapan awal"
+        sync={<span className="sync">{`Langkah ${step + 1} dari 3`}</span>}
+      >
+        <h2
+          ref={stepTitleRef}
+          tabIndex={-1}
+          className="headline md screen-title"
+        >
+          {currentMeta.title}
+        </h2>
+        <p className="lead">{currentMeta.lead}</p>
+        <div className="steps" aria-hidden="true">
+          {SETUP_STEPS.map((item, idx) => (
+            <i key={item.title} className={idx <= step ? 'done' : undefined} />
+          ))}
+        </div>
+      </Hero>
+
+      <div className="pad">
+        {showFact ? (
+          <aside className="fact section" aria-labelledby="factT">
+            <p className="fact-t" id="factT">
+              {currentMeta.fact[0]}
+            </p>
+            <p className="plain">{currentMeta.fact[1]}</p>
+            <p className="fact-s">Sumber: {currentMeta.fact[2]}</p>
+          </aside>
+        ) : null}
+
+        <form
+          id="suform"
+          className="section"
+          noValidate
+          onSubmit={handleSubmit}
+        >
+          {step === 0 ? (
+            <>
+              <p className="flabel" id="su-modeL">
+                Penghasilanmu
+              </p>
+              <div style={{ marginBottom: '1rem' }}>
+                <SegmentedControl
+                  labelledBy="su-modeL"
+                  options={[
+                    { value: 'fixed', label: 'Gaji tetap' },
+                    { value: 'irregular', label: 'Tidak tentu' },
+                  ]}
+                  value={incomeKind}
+                  onChange={(next) => {
+                    setIncomeKind(next);
+                    setError('');
+                  }}
+                />
+              </div>
+              {!isFixed ? (
+                <p className="plain meta" style={{ margin: '-.25rem 0 1rem' }}>
+                  Untuk pekerja lepas, usaha sendiri, atau penghasilan yang
+                  berubah tiap bulan.
+                </p>
+              ) : null}
+
+              <div className="field">
+                <label htmlFor="su-pay">
+                  {isFixed ? 'Tanggal gajian' : 'Periode mulai setiap tanggal'}
+                </label>
+                <input
+                  ref={paydayRef}
+                  id="su-pay"
+                  inputMode="numeric"
+                  value={paydayInput}
+                  onChange={(event) => {
+                    setPaydayInput(event.target.value);
+                    if (error) setError('');
+                  }}
+                  aria-describedby={
+                    payEndHint ? 'su-payH su-payEnd' : 'su-payH'
+                  }
+                />
+                <p className="hint" id="su-payH">
+                  {isFixed
+                    ? 'Angka 1 sampai 31. Kalau gaji masuk lebih awal karena hari libur, catat saja saat masuk. Periode baru dimulai hari itu.'
+                    : 'Biasanya tanggal 1.'}
+                </p>
+                {payEndHint ? (
+                  <p className="hint" id="su-payEnd">
+                    {payEndHint}
+                  </p>
+                ) : null}
+              </div>
+
+              <AmountField
+                id="su-sal"
+                label={
+                  isFixed
+                    ? 'Gaji per bulan'
+                    : 'Penghasilan terkecil sebulan, 6 bulan terakhir'
+                }
+                value={salaryInput}
+                onChange={(next) => {
+                  setSalaryInput(next);
+                  if (error) setError('');
+                }}
+                placeholder={isFixed ? '8jt' : '4jt'}
+                hint={
+                  isFixed
+                    ? undefined
+                    : 'Rencana dibuat dari bulan tersepi supaya tetap cukup saat sepi. Semua uang masuk ditampung dulu di Penampung, lalu jumlah ini diambil setiap awal periode.'
+                }
+                inputRef={salaryRef}
+              />
+            </>
+          ) : null}
+
+          {step === 1 ? (
+            <>
+              {!walletsLoaded ? (
+                <p className="plain meta">Memuat dompet...</p>
+              ) : (
+                <>
+                  {existingWallets.map((wallet, idx) => (
+                    <div key={wallet.id} className="two-col">
+                      <div className="field">
+                        <label htmlFor={`su-ex-n-${idx}`}>
+                          {`Nama dompet ${idx + 1}`}
+                        </label>
+                        <input
+                          id={`su-ex-n-${idx}`}
+                          value={wallet.name}
+                          readOnly
+                        />
+                      </div>
+                      <div className="field">
+                        <label htmlFor={`su-ex-b-${idx}`}>Saldo hari ini</label>
+                        <input
+                          id={`su-ex-b-${idx}`}
+                          className="num"
+                          value={formatRupiah(toAmount(wallet.opening_balance))}
+                          readOnly
+                        />
+                      </div>
+                    </div>
+                  ))}
+                  {activeNewWallets.map((draft, idx) => {
+                    const displayNumber = existingWallets.length + idx + 1;
+                    return (
+                      <div key={draft.key} className="two-col">
+                        <div className="field">
+                          <label htmlFor={`su-an-${idx}`}>
+                            {`Nama dompet ${displayNumber}`}
+                          </label>
+                          <input
+                            ref={(el) => {
+                              newWalletNameRefs.current[idx] = el;
+                            }}
+                            id={`su-an-${idx}`}
+                            value={draft.name}
+                            autoComplete="off"
+                            onChange={(event) => {
+                              const nextVal = event.target.value;
+                              setNewWallets((prev) =>
+                                (prev ?? []).map((item, i) =>
+                                  i === idx ? { ...item, name: nextVal } : item,
+                                ),
+                              );
+                              if (error) setError('');
+                            }}
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor={`su-ab-${idx}`}>Saldo hari ini</label>
+                          <input
+                            ref={(el) => {
+                              newWalletBalRefs.current[idx] = el;
+                            }}
+                            id={`su-ab-${idx}`}
+                            className="num"
+                            inputMode="decimal"
+                            autoComplete="off"
+                            placeholder="500rb"
+                            value={draft.bal}
+                            onChange={(event) => {
+                              const nextVal = event.target.value;
+                              setNewWallets((prev) =>
+                                (prev ?? []).map((item, i) =>
+                                  i === idx ? { ...item, bal: nextVal } : item,
+                                ),
+                              );
+                              if (error) setError('');
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={handleAddWalletRow}
+                  >
+                    Tambah dompet
+                  </button>
+                </>
+              )}
+            </>
+          ) : null}
+
+          {step === 2 ? (
+            <div className="row num">
+              <span className="lft full">
+                <span className="name" id="su-pctL">
+                  Porsi dari uang masuk rutin
+                </span>
+                <span className="meta">
+                  Disarankan 20%. Disisihkan otomatis setiap uang masuk dicatat.
+                </span>
+              </span>
+              <span className="full stepper" role="group" aria-labelledby="su-pctL">
+                <button
+                  ref={minusBtnRef}
+                  type="button"
+                  aria-label="Kurangi porsi 5%"
+                  disabled={savePct <= MIN_SAVE_PCT || submitting}
+                  onClick={() => handleStepPct(-5)}
+                >
+                  −
+                </button>
+                <output aria-live="polite">{savePct}%</output>
+                <button
+                  ref={plusBtnRef}
+                  type="button"
+                  aria-label="Tambah porsi 5%"
+                  disabled={savePct >= MAX_SAVE_PCT || submitting}
+                  onClick={() => handleStepPct(5)}
+                >
+                  +
+                </button>
+              </span>
+            </div>
+          ) : null}
+
+          <p className="err" id="su-err" role={error ? 'alert' : undefined}>
+            {error}
+          </p>
+
+          <div
+            className="sheet-act"
+            style={{
+              marginTop: '1rem',
+              ...(step === 0 ? { gridTemplateColumns: '1fr' } : {}),
+            }}
+          >
+            {step > 0 ? (
+              <button
+                type="button"
+                className="secondary"
+                disabled={submitting}
+                onClick={handleBack}
+              >
+                Kembali
+              </button>
+            ) : null}
+            <button type="submit" className="primary" disabled={submitting}>
+              {step === SETUP_STEPS.length - 1 ? 'Mulai pakai Pairwise' : 'Lanjut'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </>
+  );
+}

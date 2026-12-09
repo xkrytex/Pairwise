@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   loadHousehold: vi.fn(),
   loadCachedHousehold: vi.fn(),
   createHousehold: vi.fn(),
+  updateHouseholdSetup: vi.fn(),
   createMember: vi.fn(),
   resetMemberPassword: vi.fn(),
   signOut: vi.fn(),
@@ -44,6 +45,7 @@ vi.mock('../../src/household/household', () => ({
   loadHousehold: mocks.loadHousehold,
   loadCachedHousehold: mocks.loadCachedHousehold,
   createHousehold: mocks.createHousehold,
+  updateHouseholdSetup: mocks.updateHouseholdSetup,
 }));
 
 vi.mock('../../src/household/members', () => ({
@@ -130,6 +132,7 @@ beforeEach(() => {
   mocks.loadHousehold.mockReset().mockResolvedValue(null);
   mocks.loadCachedHousehold.mockReset().mockResolvedValue(null);
   mocks.createHousehold.mockReset().mockResolvedValue('hh-1');
+  mocks.updateHouseholdSetup.mockReset().mockResolvedValue(undefined);
   mocks.createMember.mockReset().mockResolvedValue({
     ok: true,
     userId: 'user-2',
@@ -149,7 +152,7 @@ afterEach(async () => {
 });
 
 describe('App', () => {
-  test('never flashes Siapkan Rumah Tangga before initial loadHousehold resolves on reload', async () => {
+  test('never flashes Buat rumah tangga before initial loadHousehold resolves on reload', async () => {
     const getSessionDeferred = createDeferred<{
       data: { session: { user: { id: string; email?: string } } | null };
       error: null;
@@ -176,7 +179,7 @@ describe('App', () => {
 
     expect(headingsAtLoadStart).toEqual(['Keuangan Rumah Tangga']);
     expect(
-      screen.queryByRole('heading', { name: 'Siapkan Rumah Tangga' }),
+      screen.queryByRole('heading', { name: 'Buat rumah tangga' }),
     ).toBeNull();
     expect(screen.getByText('Memuat rumah tangga...')).toBeTruthy();
 
@@ -191,7 +194,7 @@ describe('App', () => {
     expect(screen.getByText('Keluarga Harmoni')).toBeTruthy();
   });
 
-  test('never flashes Siapkan Rumah Tangga right after sign-in before loadHousehold settles', async () => {
+  test('never flashes Buat rumah tangga right after sign-in before loadHousehold settles', async () => {
     const householdDeferred = createDeferred<Household | null>();
     const headingsAtLoadStart: Array<string | null | undefined> = [];
 
@@ -214,7 +217,7 @@ describe('App', () => {
 
     expect(headingsAtLoadStart).toEqual(['Keuangan Rumah Tangga']);
     expect(
-      screen.queryByRole('heading', { name: 'Siapkan Rumah Tangga' }),
+      screen.queryByRole('heading', { name: 'Buat rumah tangga' }),
     ).toBeNull();
     expect(screen.getByText('Memuat rumah tangga...')).toBeTruthy();
 
@@ -224,7 +227,7 @@ describe('App', () => {
     });
 
     expect(
-      screen.getByRole('heading', { name: 'Siapkan Rumah Tangga' }),
+      screen.getByRole('heading', { name: 'Buat rumah tangga' }),
     ).toBeTruthy();
   });
 
@@ -429,7 +432,7 @@ describe('App', () => {
     ).toBe(true);
   });
 
-  test('disables sign-out button while pending and shows role="alert" error on HouseholdSetup signOut failure', async () => {
+  test('disables sign-out button while pending and shows role="alert" error on CreateHousehold signOut failure', async () => {
     mocks.getSession.mockResolvedValue({
       data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
       error: null,
@@ -443,7 +446,7 @@ describe('App', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: 'Siapkan Rumah Tangga' }),
+        screen.getByRole('heading', { name: 'Buat rumah tangga' }),
       ).toBeTruthy();
     });
 
@@ -738,7 +741,16 @@ describe('App', () => {
         screen.getByText(/Admin rumah tangga belum menyelesaikan penyiapan awal.*Budi/),
       ).toBeTruthy();
     });
+    expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Keluar dari akun' }),
+    ).toBeTruthy();
     expect(screen.queryByRole('navigation')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Keluar dari akun' }));
+    await waitFor(() => {
+      expect(mocks.signOut).toHaveBeenCalledTimes(1);
+    });
   });
 
   test('renders cached AppShell when loadHousehold rejects faster than loadCachedHousehold resolves', async () => {

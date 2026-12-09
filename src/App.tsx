@@ -6,15 +6,17 @@ import {
   startSession,
   type SessionUser,
 } from './auth/session';
-import { HouseholdSetup } from './dev/HouseholdSetup';
 import {
   loadCachedHousehold,
   loadHousehold,
   type Household,
 } from './household/household';
 import { getSupabase } from './lib/supabase';
+import { CreateHousehold } from './screens/CreateHousehold';
 import { Login } from './screens/Login';
-import { Hero, SheetProvider, ToastProvider } from './ui/primitives';
+import { Setup } from './screens/Setup';
+import { WaitForAdmin } from './screens/WaitForAdmin';
+import { SheetProvider, ToastProvider } from './ui/primitives';
 
 type HouseholdState = {
   userId: string | null;
@@ -72,33 +74,38 @@ function SignOutSection({ onSignedOut }: SignOutSectionProps) {
     <section aria-label="Akun">
       <button
         type="button"
+        className="secondary"
         onClick={() => void handleSignOut()}
         disabled={signingOut}
       >
         Keluar
       </button>
       {pendingConfirm !== null ? (
-        <div role="region" aria-label="Konfirmasi keluar">
-          <p role="alert">
+        <div className="confirm" role="region" aria-label="Konfirmasi keluar">
+          <p className="plain" role="alert">
             Ada {pendingConfirm} catatan yang belum terkirim. Keluar tetap?
           </p>
-          <button
-            type="button"
-            onClick={() => void handleForceSignOut()}
-            disabled={signingOut}
-          >
-            Keluar tetap
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPendingConfirm(null);
-              setSignOutError(null);
-            }}
-            disabled={signingOut}
-          >
-            Batal
-          </button>
+          <div className="btn-row">
+            <button
+              type="button"
+              className="danger"
+              onClick={() => void handleForceSignOut()}
+              disabled={signingOut}
+            >
+              Keluar tetap
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setPendingConfirm(null);
+                setSignOutError(null);
+              }}
+              disabled={signingOut}
+            >
+              Batal
+            </button>
+          </div>
         </div>
       ) : null}
       {signOutError ? <p role="alert">{signOutError}</p> : null}
@@ -377,12 +384,8 @@ export function App() {
   if (!activeHousehold) {
     return (
       <StandaloneFrame title="Buat rumah tangga · Pairwise">
+        <CreateHousehold onCreated={refreshHousehold} />
         <div className="pad">
-          <h1>Siapkan Rumah Tangga</h1>
-          <HouseholdSetup
-            household={null}
-            onHouseholdUpdated={refreshHousehold}
-          />
           <SignOutSection key="setup-signout" onSignedOut={handleSignedOut} />
         </div>
       </StandaloneFrame>
@@ -393,9 +396,11 @@ export function App() {
     if (activeHousehold.role === 'admin') {
       return (
         <StandaloneFrame title="Penyiapan awal · Pairwise">
-          <Hero title="Penyiapan awal">
-            <p className="lead">Langkah penyiapan awal.</p>
-          </Hero>
+          <Setup
+            household={activeHousehold}
+            currentUserId={user.id}
+            onCompleted={refreshHousehold}
+          />
           <div className="pad">
             <SignOutSection
               key="onboarding-signout"
@@ -412,15 +417,7 @@ export function App() {
 
     return (
       <StandaloneFrame title="Pairwise">
-        <Hero title="Pairwise">
-          <p className="lead">
-            Admin rumah tangga belum menyelesaikan penyiapan awal. Minta{' '}
-            {adminName} membuka Pairwise.
-          </p>
-        </Hero>
-        <div className="pad">
-          <SignOutSection key="wait-signout" onSignedOut={handleSignedOut} />
-        </div>
+        <WaitForAdmin adminName={adminName} onSignedOut={handleSignedOut} />
       </StandaloneFrame>
     );
   }

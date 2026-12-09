@@ -943,7 +943,11 @@ export function RecordSheet({
         const period = resolvePeriod(household.payday, closes, currentToday);
         const basePeriod = periodFor(household.payday, currentToday);
         const days = earlySalaryDays(currentToday, period);
-        if (days !== null && period.start === basePeriod.start) {
+        if (
+          days !== null &&
+          period.start === basePeriod.start &&
+          !closes.includes(period.nextPayday)
+        ) {
           if (mountedRef.current) {
             openEarlySalarySheet({
               openSheet,

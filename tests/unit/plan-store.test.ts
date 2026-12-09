@@ -841,6 +841,7 @@ describe('closePeriod', () => {
       newStart: '2026-12-25',
       moved: 470_000n,
       goalName: 'Dana darurat',
+      salaryTx: null,
     });
 
     const txs = await db.transactions.toArray();
@@ -891,6 +892,7 @@ describe('closePeriod', () => {
       newStart: '2026-12-22',
       moved: 300_000n,
       goalName: 'Dana darurat',
+      salaryTx: null,
     });
 
     const txs = await db.transactions.toArray();
@@ -919,6 +921,7 @@ describe('closePeriod', () => {
       newStart: '2026-12-25',
       moved: 0n,
       goalName: null,
+      salaryTx: null,
     });
     expect(await db.transactions.count()).toBe(0);
     const closes = await db.period_closes.toArray();

@@ -221,8 +221,10 @@ function buildSnapshot(
   };
 }
 
-function topScreen(model: NavModel): StackScreen | null {
-  return model.entries[model.entries.length - 1]?.screen ?? null;
+function hasEarlyCloseEntry(model: NavModel): boolean {
+  return model.entries.some(
+    (entry) => entry.screen === 'close' && entry.params?.early === '1',
+  );
 }
 
 function createNavController(initialTab: Tab) {
@@ -284,12 +286,6 @@ function createNavController(initialTab: Tab) {
   const push = (screen: StackScreen, params?: NavParams) => {
     const seq = ++seqCounter;
     const cloned = cloneParams(params);
-    if (
-      (topScreen(model) === 'close' && screen !== 'close') ||
-      (screen === 'close' && cloned?.early !== '1')
-    ) {
-      pendingEarlySalary = null;
-    }
     const entry: NavEntry = cloned
       ? { screen, params: cloned, seq }
       : { screen, seq };
@@ -299,6 +295,12 @@ function createNavController(initialTab: Tab) {
       seq,
       rootSeq: model.rootSeq,
     };
+    if (
+      !hasEarlyCloseEntry(next) ||
+      (screen === 'close' && cloned?.early !== '1')
+    ) {
+      pendingEarlySalary = null;
+    }
     emit(next);
     const payload = { pairwiseNav: toHistoryPayload(next) };
     if (
@@ -326,7 +328,7 @@ function createNavController(initialTab: Tab) {
       seq: targetSeq,
       rootSeq: model.rootSeq,
     };
-    if (topScreen(model) === 'close' && topScreen(next) !== 'close') {
+    if (!hasEarlyCloseEntry(next)) {
       pendingEarlySalary = null;
     }
     pendingBackSeqs.push(targetSeq);
@@ -378,7 +380,7 @@ function createNavController(initialTab: Tab) {
             '',
           );
           if (!isSameModel(rootModel, model)) {
-            if (topScreen(model) === 'close') {
+            if (!hasEarlyCloseEntry(rootModel)) {
               pendingEarlySalary = null;
             }
             emit(rootModel);
@@ -391,7 +393,7 @@ function createNavController(initialTab: Tab) {
         return;
       }
 
-      if (topScreen(model) === 'close' && topScreen(parsed.model) !== 'close') {
+      if (!hasEarlyCloseEntry(parsed.model)) {
         pendingEarlySalary = null;
       }
       emit(parsed.model);

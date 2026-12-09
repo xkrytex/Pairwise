@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import Dexie from 'dexie';
 import {
   cleanup,
   fireEvent,
@@ -10,6 +11,8 @@ import {
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createDatabase, type AppDatabase } from '../../src/db/database';
 import type { Household } from '../../src/household/household';
+import { periodFor } from '../../src/lib/period';
+import { closePeriod } from '../../src/plan/store';
 import { formatHlc } from '../../src/sync/hlc';
 import { writeLocal } from '../../src/sync/local-write';
 import type {
@@ -923,5 +926,221 @@ describe('Task 10: ClosePeriod and early salary', () => {
       expect(screen.getByText('Belum dicocokkan periode ini')).toBeTruthy();
       expect(screen.getByText('Dicocokkan 22 Des')).toBeTruthy();
     });
+  });
+
+  test('ClosePeriod early mode -> push("settings") -> back() preserves pendingEarlySalary and early submit flow', async () => {
+    setClock('2026-12-22');
+    await seedStandardData(db);
+
+    function NavFromCloseHarness() {
+      const { push, back } = useNavigation();
+      return (
+        <div>
+          <button type="button" onClick={() => push('settings')}>
+            Buka Atur Uji
+          </button>
+          <button type="button" onClick={back}>
+            Kembali Uji
+          </button>
+          <AppShell
+            household={makeHousehold()}
+            currentUserId={ADMIN_ID}
+            onHouseholdUpdated={() => {}}
+            onSignedOut={() => {}}
+          />
+        </div>
+      );
+    }
+
+    render(
+      <NavigationProvider>
+        <NavFromCloseHarness />
+      </NavigationProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Catat' }));
+    const catatDialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(
+        within(catatDialog).getByRole('button', { name: 'Uang masuk' }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      within(catatDialog).getByRole('button', { name: 'Uang masuk' }),
+    );
+    await waitFor(() => {
+      expect(
+        within(catatDialog).getByRole('button', { name: 'Gaji' }),
+      ).toBeTruthy();
+    });
+    fireEvent.change(within(catatDialog).getByLabelText('Jumlah'), {
+      target: { value: '8jt' },
+    });
+    fireEvent.click(within(catatDialog).getByRole('button', { name: 'Gaji' }));
+    fireEvent.click(within(catatDialog).getByRole('button', { name: 'Simpan' }));
+
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: 'Ya, mulai periode baru hari ini',
+        }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', {
+        name: 'Ya, mulai periode baru hari ini',
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Gaji Rp8.000.000 sudah masuk hari ini. Selesaikan langkah ini dulu, lalu gaji dicatat di periode baru.',
+        ),
+      ).toBeTruthy();
+    });
+
+    // Push settings on top of close, then return via Back: early salary mode MUST remain active
+    fireEvent.click(screen.getByRole('button', { name: 'Buka Atur Uji' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Atur' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kembali Uji' }));
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Gaji Rp8.000.000 sudah masuk hari ini. Selesaikan langkah ini dulu, lalu gaji dicatat di periode baru.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getByRole('button', { name: 'Tutup, lalu catat gaji' }),
+    ).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Tutup, lalu catat gaji' }),
+    );
+
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('dialog')).getByRole('heading', {
+          name: 'Sisihkan ke tabungan',
+        }),
+      ).toBeTruthy();
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Gaji Rp8.000.000 tercatat.',
+    );
+    expect(
+      await db.transactions.filter((tx) => tx.kind === 'income').count(),
+    ).toBe(1);
+  });
+
+  test('recording Gaji on last day after normal close does not prompt EarlySalarySheet', async () => {
+    setClock('2026-12-24');
+    await seedStandardData(db);
+    await writeLocal(db, 'period_closes', {
+      id: 'pc-normal-dec25',
+      household_id: HOUSEHOLD_ID,
+      period_start: '2026-12-25',
+      leftover_moved: '0',
+      goal_id: null,
+      deleted_at: null,
+      created_at: '2026-12-24T01:00:00.000Z',
+    });
+
+    render(
+      <AppShell
+        household={makeHousehold()}
+        currentUserId={ADMIN_ID}
+        onHouseholdUpdated={() => {}}
+        onSignedOut={() => {}}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Catat' }));
+    const catatDialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(
+        within(catatDialog).getByRole('button', { name: 'Uang masuk' }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      within(catatDialog).getByRole('button', { name: 'Uang masuk' }),
+    );
+    await waitFor(() => {
+      expect(
+        within(catatDialog).getByRole('button', { name: 'Gaji' }),
+      ).toBeTruthy();
+    });
+    fireEvent.change(within(catatDialog).getByLabelText('Jumlah'), {
+      target: { value: '8jt' },
+    });
+    fireEvent.click(within(catatDialog).getByRole('button', { name: 'Gaji' }));
+    fireEvent.click(within(catatDialog).getByRole('button', { name: 'Simpan' }));
+
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole('dialog')).getByRole('heading', {
+          name: 'Sisihkan ke tabungan',
+        }),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.queryByRole('heading', { name: 'Gaji ini untuk periode baru?' }),
+    ).toBeNull();
+    expect(await db.transactions.count()).toBe(1);
+    expect(await db.period_closes.count()).toBe(1);
+  });
+
+  test('closePeriod rolls back leftover transfers, period_closes, and outbox atomically if earlySalary write fails', async () => {
+    await seedStandardData(db);
+    await db.outbox.clear();
+    mocks.notifySyncWrite.mockReset();
+
+    const originalAdd = db.outbox.add.bind(db.outbox);
+    let txOutboxCalls = 0;
+    vi.spyOn(db.outbox, 'add').mockImplementation((item) => {
+      if (item.table === 'transactions') {
+        txOutboxCalls += 1;
+        if (txOutboxCalls === 3) {
+          return Dexie.Promise.reject(new Error('salary write failed'));
+        }
+      }
+      return originalAdd(item);
+    });
+
+    const period = periodFor(25, '2026-12-22');
+    await expect(
+      closePeriod(db, HOUSEHOLD_ID, {
+        period,
+        today: '2026-12-22',
+        early: true,
+        moveLeftover: true,
+        paidBy: ADMIN_ID,
+        monthlyContribution: 1_600_000n,
+        earlySalary: {
+          amount: 8_000_000n,
+          walletId: 'w-bca',
+          categoryId: 'cat-gaji',
+          note: null,
+          paidBy: ADMIN_ID,
+        },
+      }),
+    ).rejects.toThrow('salary write failed');
+
+    expect(await db.transactions.count()).toBe(0);
+    expect(await db.period_closes.count()).toBe(0);
+    expect(await db.outbox.count()).toBe(0);
+    expect(mocks.notifySyncWrite).not.toHaveBeenCalled();
   });
 });

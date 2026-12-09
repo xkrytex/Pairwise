@@ -559,6 +559,14 @@ export async function saveToGoals(
   return { parts };
 }
 
+export type ClosePeriodEarlySalary = {
+  amount: bigint;
+  walletId: string;
+  categoryId: string;
+  note: string | null;
+  paidBy: string;
+};
+
 export async function closePeriod(
   db: AppDatabase,
   householdId: string,
@@ -569,14 +577,25 @@ export async function closePeriod(
     moveLeftover: boolean;
     paidBy: string;
     monthlyContribution: bigint;
+    earlySalary?: ClosePeriodEarlySalary;
   },
-): Promise<{ newStart: LocalDate; moved: bigint; goalName: string | null }> {
+): Promise<{
+  newStart: LocalDate;
+  moved: bigint;
+  goalName: string | null;
+  salaryTx: TransactionRow | null;
+}> {
+  if (args.earlySalary && args.earlySalary.amount <= 0n) {
+    throw new RangeError('Early salary amount must be positive.');
+  }
+
   const nowMs = Date.now();
   const newStart = args.early ? args.today : args.period.nextPayday;
   const leftoverDate = args.early ? addDays(args.today, -1) : args.today;
 
   let moved = 0n;
   let emergency: GoalRow | null = null;
+  let salaryTx: TransactionRow | null = null;
 
   await db.transaction(
     'rw',
@@ -668,6 +687,33 @@ export async function closePeriod(
         },
         nowMs,
       );
+
+      if (args.earlySalary) {
+        salaryTx = await writeLocal(
+          db,
+          'transactions',
+          {
+            id: crypto.randomUUID(),
+            household_id: householdId,
+            kind: 'income',
+            occurred_on: args.today,
+            wallet_id: args.earlySalary.walletId,
+            to_wallet_id: null,
+            amount: args.earlySalary.amount.toString(),
+            category_id: args.earlySalary.categoryId,
+            paid_by: args.earlySalary.paidBy,
+            note: args.earlySalary.note,
+            tags: [],
+            parent_id: null,
+            splits: null,
+            goal_id: null,
+            rule_id: null,
+            deleted_at: null,
+            created_at: new Date(nowMs).toISOString(),
+          },
+          nowMs,
+        );
+      }
     },
   );
 
@@ -677,6 +723,7 @@ export async function closePeriod(
     newStart,
     moved,
     goalName: moved > 0n && emergency ? (emergency as GoalRow).name : null,
+    salaryTx,
   };
 }
 

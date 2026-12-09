@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useNavigation } from '../app/navigation';
-import { getAppDatabase, notifySyncWrite } from '../auth/session';
+import { getAppDatabase } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import type { Household } from '../household/household';
 import { formatDateShort, todayIn, type LocalDate } from '../lib/dates';
@@ -15,7 +15,6 @@ import { usePlanData, type PlanRuleItem } from '../plan/usePlan';
 import { openAllocSheet } from '../sheets/AllocSheet';
 import { PaySheet } from '../sheets/PaySheet';
 import { ReconcileSheet } from '../sheets/ReconcileSheet';
-import { writeLocal } from '../sync/local-write';
 import { toAmount, type TransactionRow, type WalletRow } from '../sync/tables';
 import { Hero, Notice, Row, useSheet, useToast } from '../ui/primitives';
 
@@ -220,6 +219,7 @@ export function ClosePeriod({
         moveLeftover: leftoverAction === 'save',
         paidBy: currentUserId,
         monthlyContribution,
+        earlySalary: pendingSalary ?? undefined,
       });
 
       const nextPeriod = resolvePeriod(
@@ -233,37 +233,21 @@ export function ClosePeriod({
           ? ` Sisa ${formatRupiah(closeResult.moved)} pindah ke ${closeResult.goalName}.`
           : '';
 
-      if (pendingSalary) {
-        const savedSalaryTx = await writeLocal(activeDb, 'transactions', {
-          id: crypto.randomUUID(),
-          household_id: household.id,
-          kind: 'income',
-          occurred_on: currentToday,
-          wallet_id: pendingSalary.walletId,
-          to_wallet_id: null,
-          amount: pendingSalary.amount.toString(),
-          category_id: pendingSalary.categoryId,
-          paid_by: pendingSalary.paidBy,
-          note: pendingSalary.note,
-          tags: [],
-          parent_id: null,
-          splits: null,
-          goal_id: null,
-          rule_id: null,
-          deleted_at: null,
-          created_at: new Date().toISOString(),
-        });
-
-        const wallet = await activeDb.wallets.get(pendingSalary.walletId);
-        if (wallet && wallet.kind !== 'holding') {
-          await setLastWalletId(
-            activeDb,
-            pendingSalary.paidBy,
-            pendingSalary.walletId,
-          );
+      if (pendingSalary && closeResult.salaryTx) {
+        // Best-effort preference write after commit so metadata failures cannot cause a retry.
+        try {
+          const wallet = await activeDb.wallets.get(pendingSalary.walletId);
+          if (wallet && wallet.kind !== 'holding') {
+            await setLastWalletId(
+              activeDb,
+              pendingSalary.paidBy,
+              pendingSalary.walletId,
+            );
+          }
+        } catch {
+          // Ignore local last-wallet preference write errors after atomic commit.
         }
 
-        notifySyncWrite();
         clearPendingEarlySalary();
         goTab('home');
         say(
@@ -274,7 +258,7 @@ export function ClosePeriod({
           openAllocSheet({
             openSheet,
             closeSheet,
-            incomeTxId: savedSalaryTx.id,
+            incomeTxId: closeResult.salaryTx.id,
             household,
             currentUserId,
             db: activeDb,

@@ -74,6 +74,7 @@ export function EarlySalarySheet({
     if (submittingRef.current) {
       return;
     }
+    submittingRef.current = true;
     setPendingEarlySalary(pending);
     onClose();
     push('close', { early: '1' });

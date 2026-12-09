@@ -13,6 +13,7 @@ import {
   restoreTx,
   setLastWalletId,
 } from '../lib/recent';
+import { undoBillPayment } from '../plan/store';
 import { softDelete, writeLocal } from '../sync/local-write';
 import {
   toAmount,
@@ -79,8 +80,13 @@ export function DeleteTxConfirm({
     setDeleteError('');
 
     try {
-      await softDelete(db, 'transactions', txId);
-      notifySyncWrite();
+      const targetTx = await db.transactions.get(txId);
+      if (targetTx && targetTx.rule_id !== null) {
+        await undoBillPayment(db, txId);
+      } else {
+        await softDelete(db, 'transactions', txId);
+        notifySyncWrite();
+      }
       if (mountedRef.current) {
         onDeleted();
       }

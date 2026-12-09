@@ -101,14 +101,46 @@ export async function setLastWalletId(
 }
 
 export async function restoreTx(db: AppDatabase, id: string): Promise<void> {
-  const existing = await db.transactions.get(id);
-  if (!existing) {
-    throw new Error(`Row ${id} not found in transactions`);
-  }
-  await writeLocal(db, 'transactions', {
-    ...existing,
-    deleted_at: null,
-  });
+  const nowMs = Date.now();
+  await db.transaction(
+    'rw',
+    [db.transactions, db.recurring_rules, db.outbox, db.meta],
+    async () => {
+      const existing = await db.transactions.get(id);
+      if (!existing) {
+        throw new Error(`Row ${id} not found in transactions`);
+      }
+
+      await writeLocal(
+        db,
+        'transactions',
+        {
+          ...existing,
+          deleted_at: null,
+        },
+        nowMs,
+      );
+
+      if (existing.deleted_at !== null && existing.rule_id !== null) {
+        const rule = await db.recurring_rules.get(existing.rule_id);
+        if (
+          rule &&
+          rule.deleted_at === null &&
+          rule.remaining_count !== null
+        ) {
+          await writeLocal(
+            db,
+            'recurring_rules',
+            {
+              ...rule,
+              remaining_count: Math.max(0, rule.remaining_count - 1),
+            },
+            nowMs,
+          );
+        }
+      }
+    },
+  );
   notifySyncWrite();
 }
 

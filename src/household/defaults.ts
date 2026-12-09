@@ -29,7 +29,7 @@ export const DEFAULT_CATEGORIES: ReadonlyArray<DefaultCategory> = [
   { name: 'Uang tak terduga', kind: 'income', group_kind: null },
 ];
 
-function normalizeCategoryName(name: string): string {
+export function normalizeCategoryName(name: string): string {
   return name.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 

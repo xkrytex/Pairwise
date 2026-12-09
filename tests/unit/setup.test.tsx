@@ -202,6 +202,66 @@ describe('CreateHousehold', () => {
       expect(onCreated).toHaveBeenCalledWith('hh-once');
     });
   });
+
+  test('trims inputs, validates max lengths, and maps already_in_household, unauthenticated, and offline errors', async () => {
+    const onCreated = vi.fn();
+    renderWithToast(<CreateHousehold onCreated={onCreated} />);
+
+    const householdInput = screen.getByLabelText('Nama rumah tangga');
+    const nameInput = screen.getByLabelText('Namamu');
+    const submitBtn = screen.getByRole('button', { name: 'Buat rumah tangga' });
+
+    fireEvent.change(householdInput, { target: { value: 'A'.repeat(61) } });
+    fireEvent.change(nameInput, { target: { value: 'Budi' } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Nama rumah tangga maksimal 60 karakter.',
+    );
+    expect(document.activeElement).toBe(householdInput);
+
+    fireEvent.change(householdInput, { target: { value: '  Keluarga Budi  ' } });
+    fireEvent.change(nameInput, { target: { value: 'B'.repeat(61) } });
+    fireEvent.click(submitBtn);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Namamu maksimal 60 karakter.',
+    );
+    expect(document.activeElement).toBe(nameInput);
+
+    fireEvent.change(nameInput, { target: { value: '  Budi  ' } });
+    setOnline(false);
+    fireEvent.click(submitBtn);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Belum tersambung ke internet.',
+    );
+    expect(mocks.createHousehold).not.toHaveBeenCalled();
+
+    setOnline(true);
+    mocks.createHousehold.mockRejectedValueOnce(new Error('ALREADY_IN_HOUSEHOLD'));
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Akun ini sudah tergabung di rumah tangga.',
+      );
+    });
+
+    mocks.createHousehold.mockRejectedValueOnce(new Error('UNAUTHENTICATED'));
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Sesi masuk sudah berakhir. Masuk ulang lalu coba lagi.',
+      );
+    });
+
+    mocks.createHousehold.mockResolvedValueOnce('hh-trimmed');
+    fireEvent.click(submitBtn);
+    await waitFor(() => {
+      expect(mocks.createHousehold).toHaveBeenLastCalledWith(
+        'Keluarga Budi',
+        'Budi',
+      );
+      expect(onCreated).toHaveBeenCalledWith('hh-trimmed');
+    });
+  });
 });
 
 describe('WaitForAdmin', () => {

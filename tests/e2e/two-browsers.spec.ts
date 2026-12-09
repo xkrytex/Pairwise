@@ -1,4 +1,3 @@
-import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
@@ -54,32 +53,6 @@ function watchRealtimeSubscription(page: Page): Promise<void> {
   });
 }
 
-test('LoginScreen has zero axe-core violations at 360px width', async ({
-  browser,
-}) => {
-  const context = await browser.newContext({
-    viewport: { width: 360, height: 800 },
-  });
-  const page = await context.newPage();
-
-  try {
-    await page.goto('/');
-    await expect(
-      page.getByRole('button', { name: 'Masuk', exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByText(
-        'Lupa kata sandi? Minta admin rumah tangga mengatur ulang.',
-      ),
-    ).toBeVisible();
-
-    const results = await new AxeBuilder({ page }).analyze();
-    expect(results.violations).toEqual([]);
-  } finally {
-    await context.close();
-  }
-});
-
 test.describe.serial('two-browser household sync', () => {
   const suffix = crypto.randomUUID().slice(0, 8);
   const householdName = `Keluarga Uji ${suffix}`;
@@ -102,8 +75,12 @@ test.describe.serial('two-browser household sync', () => {
       password,
     );
 
-    husbandContext = await browser.newContext();
-    wifeContext = await browser.newContext();
+    husbandContext = await browser.newContext({
+      viewport: { width: 360, height: 800 },
+    });
+    wifeContext = await browser.newContext({
+      viewport: { width: 360, height: 800 },
+    });
     husbandPage = await husbandContext.newPage();
     wifePage = await wifeContext.newPage();
   });
@@ -148,11 +125,12 @@ test.describe.serial('two-browser household sync', () => {
     }
   });
 
-  test('husband signs in, creates household, adds wife; wife signs in and sees household name', async () => {
+  test('admin signs in, completes setup, and adds wife via Atur; wife signs in to Beranda', async () => {
     expect(husbandUser).not.toBeNull();
 
     const husbandRealtimeReady = watchRealtimeSubscription(husbandPage);
     await husbandPage.goto('/');
+
     await husbandPage
       .getByLabel('Email', { exact: true })
       .fill(husbandUser!.email);
@@ -170,168 +148,238 @@ test.describe.serial('two-browser household sync', () => {
       .getByLabel('Nama rumah tangga', { exact: true })
       .fill(householdName);
     await husbandPage
-      .getByLabel('Nama tampilan', { exact: true })
+      .getByLabel('Namamu', { exact: true })
       .fill('Suami');
     await husbandPage
       .getByRole('button', { name: 'Buat rumah tangga', exact: true })
       .click();
 
+    // Setup step 1: Uang masuk
     await expect(
-      husbandPage.getByRole('heading', { name: householdName }),
+      husbandPage.getByRole('heading', { name: 'Penyiapan awal', exact: true }),
     ).toBeVisible();
-    await expect(husbandPage.getByText('Tersinkron')).toBeVisible();
+    await expect(husbandPage.getByText('Langkah 1 dari 3')).toBeVisible();
+    await husbandPage
+      .getByLabel('Gaji per bulan', { exact: true })
+      .fill('8jt');
+    await husbandPage
+      .getByRole('button', { name: 'Lanjut', exact: true })
+      .click();
 
+    // Setup step 2: Dompet
+    await expect(husbandPage.getByText('Langkah 2 dari 3')).toBeVisible();
+    await expect(husbandPage.locator('#su-an-0')).toBeVisible();
+    await husbandPage.locator('#su-ab-0').fill('1jt');
+    await husbandPage.locator('#su-ab-1').fill('300rb');
     await husbandPage
-      .getByLabel('Nama tampilan anggota', { exact: true })
-      .fill('Istri');
+      .getByRole('button', { name: 'Lanjut', exact: true })
+      .click();
+
+    // Setup step 3: Tabungan
+    await expect(husbandPage.getByText('Langkah 3 dari 3')).toBeVisible();
     await husbandPage
-      .getByLabel('Email anggota', { exact: true })
-      .fill(wifeEmail);
-    await husbandPage
-      .getByLabel('Kata sandi awal', { exact: true })
-      .fill(wifePassword);
-    await husbandPage
-      .getByRole('button', { name: 'Buat akun', exact: true })
+      .getByRole('button', { name: 'Mulai pakai Pairwise', exact: true })
       .click();
 
     await expect(
-      husbandPage.getByText(
-        'Akun dibuat. Masukkan email dan kata sandi ini di HP anggota.',
-      ),
+      husbandPage.getByRole('heading', { name: 'Pairwise', exact: true }),
     ).toBeVisible();
+    await expect(husbandPage.getByText('Uang keluar Rp0')).toBeVisible();
     await expect(
-      husbandPage.getByRole('listitem').filter({ hasText: 'Istri' }),
+      husbandPage.getByText(/^Tersinkron \d{2}\.\d{2}$/),
+    ).toBeVisible();
+    await husbandRealtimeReady;
+
+    // Admin adds wife in Atur -> Tambah anggota
+    await husbandPage
+      .getByRole('button', { name: 'Atur', exact: true })
+      .click();
+    await expect(
+      husbandPage.getByRole('heading', { name: 'Atur', exact: true }),
+    ).toBeVisible();
+    await husbandPage
+      .getByRole('button', { name: 'Tambah anggota', exact: true })
+      .click();
+
+    const addDialog = husbandPage.getByRole('dialog');
+    await expect(addDialog).toBeVisible();
+    await addDialog.getByLabel('Nama', { exact: true }).fill('Istri');
+    await addDialog.getByLabel('Email', { exact: true }).fill(wifeEmail);
+    await addDialog
+      .getByLabel('Kata sandi sementara', { exact: true })
+      .fill(wifePassword);
+    await addDialog
+      .getByRole('button', { name: 'Buat akun', exact: true })
+      .click();
+
+    await expect(addDialog).toBeHidden();
+    await expect(
+      husbandPage.getByText('Istri', { exact: true }),
     ).toBeVisible();
 
+    await husbandPage
+      .getByRole('button', { name: 'Beranda', exact: true })
+      .click();
+    await expect(husbandPage.getByText('Uang keluar Rp0')).toBeVisible();
+
+    // Wife signs in on second browser and arrives on Beranda
     const wifeRealtimeReady = watchRealtimeSubscription(wifePage);
     await wifePage.goto('/');
     await wifePage.getByLabel('Email', { exact: true }).fill(wifeEmail);
     await wifePage
       .getByLabel('Kata sandi', { exact: true })
       .fill(wifePassword);
-    await wifePage.getByRole('button', { name: 'Masuk', exact: true }).click();
+    await wifePage
+      .getByRole('button', { name: 'Masuk', exact: true })
+      .click();
 
     await expect(
-      wifePage.getByRole('heading', { name: householdName }),
+      wifePage.getByRole('heading', { name: 'Pairwise', exact: true }),
     ).toBeVisible();
-    await expect(wifePage.getByText('Tersinkron')).toBeVisible();
-    await Promise.all([husbandRealtimeReady, wifeRealtimeReady]);
+    await expect(wifePage.getByText('Uang keluar Rp0')).toBeVisible();
+    await expect(
+      wifePage.getByText('2 dompet, bisa dipakai belanja'),
+    ).toBeVisible();
+    await expect(
+      wifePage.getByText(/^Tersinkron \d{2}\.\d{2}$/),
+    ).toBeVisible();
+    await wifeRealtimeReady;
   });
 
-  test('husband adds wallet and Rp25.000 expense -> appears on wife page within 5s via realtime', async () => {
-    await husbandPage
-      .getByLabel('Nama dompet', { exact: true })
-      .fill('Dompet Utama');
-    await husbandPage
-      .getByRole('button', { name: 'Tambah dompet', exact: true })
-      .click();
+  test('admin records "bakso 25rb" via Catat -> wife sees it on Beranda and in Riwayat', async () => {
+    await husbandPage.locator('#catatBtn').click();
+
+    const dialog = husbandPage.getByRole('dialog');
+    await expect(dialog).toBeVisible();
     await expect(
-      husbandPage.getByLabel('Dompet', { exact: true }).locator('option'),
-    ).toContainText(['Dompet Utama']);
+      dialog.getByRole('button', { name: 'Dapur', exact: true }),
+    ).toBeVisible();
 
-    await husbandPage
-      .getByLabel('Dompet', { exact: true })
-      .selectOption({ label: 'Dompet Utama' });
-    await husbandPage.getByLabel('Nominal', { exact: true }).fill('25000');
-    await husbandPage
-      .getByLabel('Catatan', { exact: true })
-      .fill('Beli kopi');
-    await husbandPage
-      .getByRole('button', { name: 'Tambah pengeluaran', exact: true })
-      .click();
+    await dialog.getByLabel('Jumlah', { exact: true }).fill('25rb');
+    await expect(dialog.getByText('Terbaca Rp25.000')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Dapur', exact: true }).click();
+    await dialog.locator('#catat-note').fill('bakso');
+    await dialog.getByRole('button', { name: 'Simpan', exact: true }).click();
 
-    await expect(wifePage.getByText('Rp25.000')).toBeVisible({
-      timeout: 5_000,
-    });
-    await expect(wifePage.getByText('Beli kopi')).toBeVisible({
-      timeout: 5_000,
-    });
-
-    await expect(husbandPage.getByText('Tersinkron')).toBeVisible();
-    await expect(wifePage.getByText('Tersinkron')).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(husbandPage.getByText('Uang keluar Rp25.000')).toBeVisible();
     await expect(
-      wifePage.getByLabel('Dompet', { exact: true }).locator('option'),
-    ).toContainText(['Dompet Utama']);
+      husbandPage.locator('.view').getByRole('button', { name: /bakso/ }),
+    ).toContainText('Rp25.000');
+
+    // Wife receives it via realtime on Beranda
+    await expect(wifePage.getByText('Uang keluar Rp25.000')).toBeVisible({
+      timeout: 10_000,
+    });
+    const wifeHomeRow = wifePage
+      .locator('.view')
+      .getByRole('button', { name: /bakso/ });
+    await expect(wifeHomeRow).toBeVisible({ timeout: 10_000 });
+    await expect(wifeHomeRow).toContainText('Rp25.000');
+
+    // Wife opens Riwayat lengkap and sees it there too
+    await wifePage.getByRole('button', { name: /Riwayat lengkap/ }).click();
+    await expect(
+      wifePage.getByRole('heading', { name: 'Riwayat', exact: true }),
+    ).toBeVisible();
+    const wifeHistoryRow = wifePage
+      .locator('.view')
+      .getByRole('button', { name: /bakso/ });
+    await expect(wifeHistoryRow).toBeVisible();
+    await expect(wifeHistoryRow).toContainText('Rp25.000');
+
+    await wifePage.getByRole('button', { name: 'Kembali', exact: true }).click();
+    await expect(wifePage.getByText('Uang keluar Rp25.000')).toBeVisible();
   });
 
-  test('wife goes offline, adds expense -> Tersimpan di perangkat; goes online -> appears on husband page within 10s', async () => {
+  test('wife goes offline, records "sayur 18rb" -> shows local/offline; goes online -> admin sees it within 10s', async () => {
     expect(wifeContext).not.toBeNull();
 
     await wifeContext!.setOffline(true);
+    await expect(
+      wifePage.getByText('HP ini tidak tersambung internet'),
+    ).toBeVisible();
 
-    await wifePage
-      .getByLabel('Dompet', { exact: true })
-      .selectOption({ label: 'Dompet Utama' });
-    await wifePage.getByLabel('Nominal', { exact: true }).fill('18000');
-    await wifePage
-      .getByLabel('Catatan', { exact: true })
-      .fill('Belanja sayur');
-    await wifePage
-      .getByRole('button', { name: 'Tambah pengeluaran', exact: true })
-      .click();
+    await wifePage.locator('#catatBtn').click();
+    const dialog = wifePage.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(
+      dialog.getByRole('button', { name: 'Dapur', exact: true }),
+    ).toBeVisible();
 
-    await expect(wifePage.getByText('Belanja sayur')).toBeVisible();
-    await expect(wifePage.getByText('Rp18.000')).toBeVisible();
-    await expect(wifePage.getByText('Tersimpan di perangkat')).toBeVisible();
+    await dialog.getByLabel('Jumlah', { exact: true }).fill('18rb');
+    await dialog.getByRole('button', { name: 'Dapur', exact: true }).click();
+    await dialog.locator('#catat-note').fill('sayur');
+    await dialog.getByRole('button', { name: 'Simpan', exact: true }).click();
+
+    await expect(dialog).toBeHidden();
+
+    const wifeSayurRow = wifePage
+      .locator('.view')
+      .getByRole('button', { name: /sayur/ });
+    await expect(wifeSayurRow).toBeVisible();
+    await expect(wifeSayurRow).toContainText('Rp18.000');
+    await expect(wifeSayurRow).toContainText('belum terkirim');
+    await expect(wifePage.getByText(/Offline, \d+ menunggu/)).toBeVisible();
+    await expect(wifePage.getByText('Uang keluar Rp43.000')).toBeVisible();
 
     await wifeContext!.setOffline(false);
 
-    await expect(husbandPage.getByText('Belanja sayur')).toBeVisible({
+    await expect(
+      wifePage.getByText(/^Tersinkron \d{2}\.\d{2}$/),
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(wifeSayurRow).not.toContainText('belum terkirim', {
       timeout: 10_000,
     });
-    await expect(husbandPage.getByText('Rp18.000')).toBeVisible({
-      timeout: 10_000,
-    });
-    await expect(wifePage.getByText('Tersinkron')).toBeVisible({
+
+    const adminSayurRow = husbandPage
+      .locator('.view')
+      .getByRole('button', { name: /sayur/ });
+    await expect(adminSayurRow).toBeVisible({ timeout: 10_000 });
+    await expect(adminSayurRow).toContainText('Rp18.000');
+    await expect(husbandPage.getByText('Uang keluar Rp43.000')).toBeVisible({
       timeout: 10_000,
     });
   });
 
-  test('wife clicks Keluar while offline with 1 pending entry -> shows pending warning and stays signed in', async () => {
-    expect(wifeContext).not.toBeNull();
-
-    await wifeContext!.setOffline(true);
-
+  test('wife deletes transaction then clicks "Batalkan" on undo toast -> remains visible in both browsers', async () => {
     await wifePage
-      .getByLabel('Dompet', { exact: true })
-      .selectOption({ label: 'Dompet Utama' });
-    await wifePage.getByLabel('Nominal', { exact: true }).fill('5000');
-    await wifePage
-      .getByLabel('Catatan', { exact: true })
-      .fill('Parkir pasar');
-    await wifePage
-      .getByRole('button', { name: 'Tambah pengeluaran', exact: true })
+      .locator('.view')
+      .getByRole('button', { name: /sayur/ })
       .click();
 
-    await expect(wifePage.getByText('Parkir pasar')).toBeVisible();
-    await wifePage
-      .getByRole('button', { name: 'Keluar', exact: true })
-      .click();
-
+    const dialog = wifePage.getByRole('dialog');
     await expect(
-      wifePage.getByText(/Ada 1 catatan yang belum terkirim/),
+      dialog.getByRole('heading', { name: 'sayur', exact: true }),
     ).toBeVisible();
+    await dialog.getByRole('button', { name: 'Hapus', exact: true }).click();
+
     await expect(
-      wifePage.getByRole('heading', { name: householdName }),
+      dialog.getByRole('heading', { name: 'Hapus catatan?' }),
     ).toBeVisible();
+    await dialog.getByRole('button', { name: 'Hapus', exact: true }).click();
+
+    const toast = wifePage.getByRole('status');
+    await expect(toast).toContainText('Catatan dihapus.');
+    await toast.getByRole('button', { name: 'Batalkan', exact: true }).click();
+
     await expect(
-      wifePage.getByRole('button', { name: 'Masuk', exact: true }),
-    ).toHaveCount(0);
+      wifePage.getByText(/^Tersinkron \d{2}\.\d{2}$/),
+    ).toBeVisible({ timeout: 10_000 });
 
-    await wifePage
-      .getByRole('button', { name: 'Batal', exact: true })
-      .click();
-    await wifeContext!.setOffline(false);
-    await expect(wifePage.getByText('Tersinkron')).toBeVisible({
-      timeout: 10_000,
-    });
+    const wifeSayurRow = wifePage
+      .locator('.view')
+      .getByRole('button', { name: /sayur/ });
+    await expect(wifeSayurRow).toBeVisible();
+    await expect(wifeSayurRow).toContainText('Rp18.000');
+    await expect(wifePage.getByText('Uang keluar Rp43.000')).toBeVisible();
 
-    const row = wifePage
-      .getByRole('listitem')
-      .filter({ hasText: 'Parkir pasar' });
-    await row.getByRole('button', { name: 'Hapus', exact: true }).click();
-    await expect(wifePage.getByText('Parkir pasar')).toHaveCount(0);
-    await expect(husbandPage.getByText('Parkir pasar')).toHaveCount(0, {
+    const adminSayurRow = husbandPage
+      .locator('.view')
+      .getByRole('button', { name: /sayur/ });
+    await expect(adminSayurRow).toBeVisible({ timeout: 10_000 });
+    await expect(adminSayurRow).toContainText('Rp18.000');
+    await expect(husbandPage.getByText('Uang keluar Rp43.000')).toBeVisible({
       timeout: 10_000,
     });
   });

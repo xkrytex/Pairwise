@@ -83,7 +83,13 @@ h1, h2, .headline, .big { text-wrap: balance; }
 .nav button[aria-current="page"] { color: var(--brand-text); font-weight: 700; }
 .nav button[aria-current="page"] svg { stroke-width: 2.4; }
 .nav .catat { background: var(--brand); color: var(--brand-ink); font-weight: 800; font-size: .9375rem; min-height: 3rem; }
-@container (max-width: 18rem) { .nav button:not(.catat) .lbl-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+@container (max-width: 18rem) {
+  .nav { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1fr); gap: .125rem; padding-inline: .25rem; }
+  .nav button { min-width: 0; padding: .125rem; }
+  .nav button svg { width: 1.125rem; height: 1.125rem; }
+  .nav .catat { font-size: .75rem; padding: .25rem .375rem; }
+  .nav button:not(.catat) .lbl-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+}
 
 /* ---------- hero (every main page) */
 .hero { background: var(--hero); color: var(--hero-ink); padding: 0 0 1.5rem; }

@@ -372,10 +372,18 @@ export function App() {
         <div className="pad">
           <h1>Keuangan Rumah Tangga</h1>
           <p role="alert">{activeHouseholdError}</p>
-          <button type="button" onClick={() => void refreshHousehold()}>
-            Coba lagi
-          </button>
-          <SignOutSection key="error-signout" onSignedOut={handleSignedOut} />
+          <div className="btn-row">
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => void refreshHousehold()}
+            >
+              Coba lagi
+            </button>
+          </div>
+          <div className="section">
+            <SignOutSection key="error-signout" onSignedOut={handleSignedOut} />
+          </div>
         </div>
       </StandaloneFrame>
     );

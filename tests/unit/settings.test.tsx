@@ -222,6 +222,7 @@ describe('Settings (Atur)', () => {
     expect(headings).toEqual(['Rumah tangga', 'Tampilan', 'Data']);
 
     expect(screen.getByText('Budi, admin')).toBeTruthy();
+    expect(screen.getByText('Budi, admin').closest('button')).toBeNull();
     expect(
       screen.getByText('budi@contoh.id. Gaji tetap, gajian tanggal 25.'),
     ).toBeTruthy();

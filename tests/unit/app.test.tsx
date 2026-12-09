@@ -601,6 +601,10 @@ describe('App', () => {
       expect(screen.getByRole('button', { name: 'Coba lagi' })).toBeTruthy();
     });
 
+    expect(
+      screen.getByRole('button', { name: 'Coba lagi' }).classList.contains('secondary'),
+    ).toBe(true);
+
     fireEvent.click(screen.getByRole('button', { name: 'Coba lagi' }));
 
     await waitFor(() => {

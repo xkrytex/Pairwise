@@ -26,6 +26,7 @@ const HOUSEHOLD: Household = {
     savePct: 20,
     windfallPct: 50,
     periodMode: 'payday',
+    leftoverAction: 'save',
   },
   members: [
     {
@@ -34,6 +35,7 @@ const HOUSEHOLD: Household = {
       role: 'admin',
       incomeKind: 'fixed',
       monthlyAllowance: null,
+      expectedIncome: null,
     },
     {
       userId: 'user-2',
@@ -41,6 +43,7 @@ const HOUSEHOLD: Household = {
       role: 'member',
       incomeKind: 'fixed',
       monthlyAllowance: null,
+      expectedIncome: null,
     },
   ],
 };

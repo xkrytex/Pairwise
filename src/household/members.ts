@@ -195,7 +195,9 @@ export async function listMembers(
 ): Promise<HouseholdMember[]> {
   const { data, error } = await client
     .from('household_members')
-    .select('user_id, display_name, role, income_kind, monthly_allowance')
+    .select(
+      'user_id, display_name, role, income_kind, monthly_allowance, expected_income',
+    )
     .eq('household_id', householdId);
 
   if (error) {

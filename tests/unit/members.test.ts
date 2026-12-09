@@ -429,7 +429,7 @@ describe('listMembers', () => {
 
     expect(from).toHaveBeenCalledWith('household_members');
     expect(select).toHaveBeenCalledWith(
-      'user_id, display_name, role, income_kind, monthly_allowance',
+      'user_id, display_name, role, income_kind, monthly_allowance, expected_income',
     );
     expect(eq).toHaveBeenCalledWith('household_id', 'hh-1');
     expect(members).toEqual([
@@ -439,6 +439,7 @@ describe('listMembers', () => {
         role: 'admin',
         incomeKind: 'fixed',
         monthlyAllowance: null,
+        expectedIncome: null,
       },
       {
         userId: 'user-2',
@@ -446,6 +447,7 @@ describe('listMembers', () => {
         role: 'member',
         incomeKind: 'irregular',
         monthlyAllowance: 3500000n,
+        expectedIncome: null,
       },
     ]);
   });

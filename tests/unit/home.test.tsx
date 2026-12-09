@@ -39,6 +39,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
       savePct: 20,
       windfallPct: 50,
       periodMode: 'payday',
+      leftoverAction: 'save',
     },
     members: [
       {
@@ -47,6 +48,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
         role: 'admin',
         incomeKind: 'fixed',
         monthlyAllowance: null,
+        expectedIncome: null,
       },
       {
         userId: MEMBER_ID,
@@ -54,6 +56,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
         role: 'member',
         incomeKind: 'fixed',
         monthlyAllowance: null,
+        expectedIncome: null,
       },
     ],
     ...overrides,
@@ -283,6 +286,7 @@ describe('Home stage 1', () => {
                       savePct: 20,
                       windfallPct: 50,
                       periodMode: 'start_day',
+                      leftoverAction: 'save',
                     },
                   })}
                   currentUserId={ADMIN_ID}
@@ -691,6 +695,7 @@ describe('Home stage 1', () => {
                         role: 'admin',
                         incomeKind: 'fixed',
                         monthlyAllowance: null,
+                        expectedIncome: null,
                       },
                     ],
                   })}

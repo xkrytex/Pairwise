@@ -57,6 +57,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
       savePct: 20,
       windfallPct: 50,
       periodMode: 'payday',
+      leftoverAction: 'save',
     },
     members: [
       {
@@ -65,6 +66,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
         role: 'admin',
         incomeKind: 'fixed',
         monthlyAllowance: null,
+        expectedIncome: null,
       },
       {
         userId: PARTNER_ID,
@@ -72,6 +74,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
         role: 'member',
         incomeKind: 'irregular',
         monthlyAllowance: 1_500_000n,
+        expectedIncome: null,
       },
     ],
     ...overrides,
@@ -291,6 +294,7 @@ describe('Settings (Atur)', () => {
         role: 'member' as const,
         incomeKind: 'fixed' as const,
         monthlyAllowance: null,
+        expectedIncome: null,
       },
     ];
     mocks.listMembers

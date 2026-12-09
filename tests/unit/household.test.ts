@@ -6,6 +6,8 @@ import {
   DEFAULT_HOUSEHOLD_SETTINGS,
   loadCachedHousehold,
   loadHousehold,
+  parseHouseholdSettings,
+  setMemberIncome,
   updateHouseholdSetup,
   type HouseholdSupabaseClient,
 } from '../../src/household/household';
@@ -166,6 +168,7 @@ describe('loadHousehold', () => {
           role: 'admin',
           incomeKind: 'fixed',
           monthlyAllowance: null,
+          expectedIncome: null,
         },
         {
           userId: 'user-2',
@@ -173,6 +176,7 @@ describe('loadHousehold', () => {
           role: 'member',
           incomeKind: 'fixed',
           monthlyAllowance: null,
+          expectedIncome: null,
         },
       ],
     });
@@ -210,6 +214,7 @@ describe('loadHousehold', () => {
               role: 'admin',
               income_kind: 'fixed',
               monthly_allowance: null,
+              expected_income: '8000000',
             },
             {
               user_id: 'user-2',
@@ -217,6 +222,7 @@ describe('loadHousehold', () => {
               role: 'member',
               income_kind: 'irregular',
               monthly_allowance: '5000000',
+              expected_income: null,
             },
           ],
           error: null,
@@ -230,6 +236,15 @@ describe('loadHousehold', () => {
       savePct: 30,
       windfallPct: 50,
       periodMode: 'payday',
+      leftoverAction: 'save',
+    });
+    expect(loaded?.members[0]).toEqual({
+      userId: 'user-1',
+      displayName: 'Suami',
+      role: 'admin',
+      incomeKind: 'fixed',
+      monthlyAllowance: null,
+      expectedIncome: 8000000n,
     });
     expect(loaded?.members[1]).toEqual({
       userId: 'user-2',
@@ -237,17 +252,21 @@ describe('loadHousehold', () => {
       role: 'member',
       incomeKind: 'irregular',
       monthlyAllowance: 5000000n,
+      expectedIncome: null,
     });
 
     const rawCached = await db.meta.get('household');
     expect(rawCached).toBeDefined();
     const rawValue = rawCached?.value as {
-      members: Array<{ monthlyAllowance: unknown }>;
+      members: Array<{ monthlyAllowance: unknown; expectedIncome: unknown }>;
     };
+    expect(rawValue.members[0].expectedIncome).toBe('8000000');
     expect(rawValue.members[1].monthlyAllowance).toBe('5000000');
+    expect(rawValue.members[1].expectedIncome).toBeNull();
 
     const restored = await loadCachedHousehold(db);
     expect(restored).toEqual(loaded);
+    expect(typeof restored?.members[0].expectedIncome).toBe('bigint');
     expect(typeof restored?.members[1].monthlyAllowance).toBe('bigint');
   });
 
@@ -306,6 +325,7 @@ describe('loadCachedHousehold', () => {
         savePct: 20,
         windfallPct: 50,
         periodMode: 'start_day',
+        leftoverAction: 'save',
       },
       members: [
         {
@@ -314,6 +334,7 @@ describe('loadCachedHousehold', () => {
           role: 'member',
           incomeKind: 'irregular',
           monthlyAllowance: 4500000n,
+          expectedIncome: null,
         },
       ],
     });
@@ -387,6 +408,7 @@ describe('updateHouseholdSetup', () => {
       savePct: 25,
       windfallPct: 50,
       periodMode: 'payday',
+      leftoverAction: 'save',
     });
   });
 
@@ -436,5 +458,230 @@ describe('createHousehold', () => {
     await expect(
       createHousehold('Keluarga Harmoni', 'Suami', client),
     ).rejects.toThrow('ALREADY_IN_HOUSEHOLD');
+  });
+});
+
+describe('parseHouseholdSettings', () => {
+  test('defaults leftoverAction to save for legacy settings without the key', () => {
+    expect(parseHouseholdSettings({ setupDone: true, savePct: 20 })).toEqual({
+      setupDone: true,
+      savePct: 20,
+      windfallPct: 50,
+      periodMode: 'payday',
+      leftoverAction: 'save',
+    });
+    expect(
+      parseHouseholdSettings({
+        setupDone: true,
+        savePct: 25,
+        leftoverAction: 'keep',
+      }),
+    ).toEqual({
+      setupDone: true,
+      savePct: 25,
+      windfallPct: 50,
+      periodMode: 'payday',
+      leftoverAction: 'keep',
+    });
+  });
+});
+
+describe('updateHouseholdSetup leftoverAction', () => {
+  test('updates leftoverAction without clobbering other settings keys', async () => {
+    const db = makeTestDb();
+    await db.meta.put({
+      key: 'household',
+      value: {
+        id: 'hh-1',
+        name: 'Keluarga Harmoni',
+        payday: 25,
+        timezone: 'Asia/Jakarta',
+        role: 'admin',
+        settings: {
+          setupDone: true,
+          savePct: 25,
+          windfallPct: 50,
+          periodMode: 'payday',
+          leftoverAction: 'save',
+        },
+        members: [],
+      },
+    });
+
+    const updateSpy = vi.fn();
+    const client = makeHouseholdClient({
+      tables: {
+        householdSettings: {
+          data: {
+            settings: {
+              setupDone: true,
+              savePct: 25,
+              windfallPct: 50,
+              periodMode: 'payday',
+              extraFlag: 'keep-me',
+            },
+          },
+          error: null,
+        },
+      },
+      onHouseholdUpdate: updateSpy,
+    });
+
+    await updateHouseholdSetup(
+      client,
+      'hh-1',
+      { settings: { leftoverAction: 'keep' } },
+      db,
+    );
+
+    expect(updateSpy).toHaveBeenCalledWith(
+      {
+        settings: {
+          setupDone: true,
+          savePct: 25,
+          windfallPct: 50,
+          periodMode: 'payday',
+          extraFlag: 'keep-me',
+          leftoverAction: 'keep',
+        },
+      },
+      'id',
+      'hh-1',
+    );
+
+    const cached = await loadCachedHousehold(db);
+    expect(cached?.settings).toEqual({
+      setupDone: true,
+      savePct: 25,
+      windfallPct: 50,
+      periodMode: 'payday',
+      leftoverAction: 'keep',
+    });
+  });
+});
+
+describe('setMemberIncome', () => {
+  test('calls 5-arg set_member_income RPC with stringified amounts and updates cached member', async () => {
+    const db = makeTestDb();
+    await db.meta.put({
+      key: 'household',
+      value: {
+        id: 'hh-1',
+        name: 'Keluarga Harmoni',
+        payday: 25,
+        timezone: 'Asia/Jakarta',
+        role: 'admin',
+        settings: DEFAULT_HOUSEHOLD_SETTINGS,
+        members: [
+          {
+            userId: 'user-1',
+            displayName: 'Suami',
+            role: 'admin',
+            incomeKind: 'irregular',
+            monthlyAllowance: '2000000',
+            expectedIncome: null,
+          },
+          {
+            userId: 'user-2',
+            displayName: 'Istri',
+            role: 'member',
+            incomeKind: 'irregular',
+            monthlyAllowance: '1500000',
+            expectedIncome: null,
+          },
+        ],
+      },
+    });
+
+    const rpc = vi.fn().mockResolvedValue({ data: null, error: null });
+    const client = makeHouseholdClient({ rpc });
+
+    await setMemberIncome(
+      client,
+      {
+        householdId: 'hh-1',
+        userId: 'user-1',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+        expectedIncome: 8000000n,
+      },
+      db,
+    );
+
+    expect(rpc).toHaveBeenCalledWith('set_member_income', {
+      p_household_id: 'hh-1',
+      p_user_id: 'user-1',
+      p_income_kind: 'fixed',
+      p_monthly_allowance: null,
+      p_expected_income: '8000000',
+    });
+
+    const cached = await loadCachedHousehold(db);
+    expect(cached?.members).toEqual([
+      {
+        userId: 'user-1',
+        displayName: 'Suami',
+        role: 'admin',
+        incomeKind: 'fixed',
+        monthlyAllowance: null,
+        expectedIncome: 8000000n,
+      },
+      {
+        userId: 'user-2',
+        displayName: 'Istri',
+        role: 'member',
+        incomeKind: 'irregular',
+        monthlyAllowance: 1500000n,
+        expectedIncome: null,
+      },
+    ]);
+  });
+
+  test('throws Error when set_member_income RPC fails and does not mutate cache', async () => {
+    const db = makeTestDb();
+    await db.meta.put({
+      key: 'household',
+      value: {
+        id: 'hh-1',
+        name: 'Keluarga Harmoni',
+        payday: 25,
+        timezone: 'Asia/Jakarta',
+        role: 'admin',
+        settings: DEFAULT_HOUSEHOLD_SETTINGS,
+        members: [
+          {
+            userId: 'user-1',
+            displayName: 'Suami',
+            role: 'admin',
+            incomeKind: 'fixed',
+            monthlyAllowance: null,
+            expectedIncome: '5000000',
+          },
+        ],
+      },
+    });
+
+    const rpc = vi.fn().mockResolvedValue({
+      data: null,
+      error: { message: 'INVALID_EXPECTED_INCOME' },
+    });
+    const client = makeHouseholdClient({ rpc });
+
+    await expect(
+      setMemberIncome(
+        client,
+        {
+          householdId: 'hh-1',
+          userId: 'user-1',
+          incomeKind: 'fixed',
+          monthlyAllowance: null,
+          expectedIncome: 0n,
+        },
+        db,
+      ),
+    ).rejects.toThrow('INVALID_EXPECTED_INCOME');
+
+    const cached = await loadCachedHousehold(db);
+    expect(cached?.members[0].expectedIncome).toBe(5000000n);
   });
 });

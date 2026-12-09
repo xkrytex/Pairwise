@@ -56,6 +56,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
       savePct: 20,
       windfallPct: 50,
       periodMode: 'payday',
+      leftoverAction: 'save',
     },
     members: [
       {
@@ -64,6 +65,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
         role: 'admin',
         incomeKind: 'fixed',
         monthlyAllowance: null,
+        expectedIncome: null,
       },
       {
         userId: PARTNER_ID,
@@ -71,6 +73,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
         role: 'member',
         incomeKind: 'irregular',
         monthlyAllowance: 3_000_000n,
+        expectedIncome: null,
       },
     ],
     ...overrides,

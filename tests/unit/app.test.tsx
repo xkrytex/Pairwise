@@ -92,6 +92,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
       savePct: 20,
       windfallPct: 50,
       periodMode: 'payday',
+      leftoverAction: 'save',
     },
     members: [
       {
@@ -100,6 +101,7 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
         role: 'admin',
         incomeKind: 'fixed',
         monthlyAllowance: null,
+        expectedIncome: null,
       },
     ],
     ...overrides,
@@ -289,6 +291,7 @@ describe('App', () => {
             savePct: 20,
             windfallPct: 50,
             periodMode: 'start_day',
+            leftoverAction: 'save',
           },
         }),
       );
@@ -312,6 +315,7 @@ describe('App', () => {
           role: 'admin',
           incomeKind: 'fixed',
           monthlyAllowance: null,
+          expectedIncome: null,
         },
         {
           userId: 'user-2',
@@ -319,6 +323,7 @@ describe('App', () => {
           role: 'member',
           incomeKind: 'fixed',
           monthlyAllowance: null,
+          expectedIncome: null,
         },
       ],
     });
@@ -626,7 +631,15 @@ describe('App', () => {
       error: null,
     });
     mocks.loadCachedHousehold.mockResolvedValue(
-      makeHousehold({ settings: { setupDone: true, savePct: 20, windfallPct: 50, periodMode: 'payday' } }),
+      makeHousehold({
+        settings: {
+          setupDone: true,
+          savePct: 20,
+          windfallPct: 50,
+          periodMode: 'payday',
+          leftoverAction: 'save',
+        },
+      }),
     );
     mocks.loadHousehold.mockReturnValue(pendingRemote.promise);
 
@@ -730,6 +743,7 @@ describe('App', () => {
           savePct: 20,
           windfallPct: 50,
           periodMode: 'payday',
+          leftoverAction: 'save',
         },
       }),
     );
@@ -756,6 +770,7 @@ describe('App', () => {
           savePct: 20,
           windfallPct: 50,
           periodMode: 'payday',
+          leftoverAction: 'save',
         },
         members: [
           {
@@ -764,6 +779,7 @@ describe('App', () => {
             role: 'admin',
             incomeKind: 'fixed',
             monthlyAllowance: null,
+            expectedIncome: null,
           },
           {
             userId: 'user-2',
@@ -771,6 +787,7 @@ describe('App', () => {
             role: 'member',
             incomeKind: 'fixed',
             monthlyAllowance: null,
+            expectedIncome: null,
           },
         ],
       }),
@@ -819,6 +836,7 @@ describe('App', () => {
             savePct: 20,
             windfallPct: 50,
             periodMode: 'start_day',
+            leftoverAction: 'save',
           },
         }),
       );

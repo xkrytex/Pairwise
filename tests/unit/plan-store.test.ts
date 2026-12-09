@@ -62,22 +62,21 @@ const NODE_A = 'a'.repeat(32);
 const NODE_B = 'b'.repeat(32);
 
 function makeHousehold(overrides: Partial<Household> = {}): Household {
-  const adminMember = Object.assign(
-    {
-      userId: ADMIN_ID,
-      displayName: 'Budi',
-      role: 'admin' as const,
-      incomeKind: 'fixed' as const,
-      monthlyAllowance: null,
-    },
-    { expectedIncome: 8_000_000n },
-  );
-  const partnerMember = {
+  const adminMember: Household['members'][number] = {
+    userId: ADMIN_ID,
+    displayName: 'Budi',
+    role: 'admin',
+    incomeKind: 'fixed',
+    monthlyAllowance: null,
+    expectedIncome: 8_000_000n,
+  };
+  const partnerMember: Household['members'][number] = {
     userId: PARTNER_ID,
     displayName: 'Sari',
-    role: 'member' as const,
-    incomeKind: 'irregular' as const,
+    role: 'member',
+    incomeKind: 'irregular',
     monthlyAllowance: 1_500_000n,
+    expectedIncome: null,
   };
   return {
     id: HOUSEHOLD_ID,
@@ -90,8 +89,9 @@ function makeHousehold(overrides: Partial<Household> = {}): Household {
       savePct: 20,
       windfallPct: 50,
       periodMode: 'payday',
+      leftoverAction: 'save',
     },
-    members: [adminMember as Household['members'][number], partnerMember],
+    members: [adminMember, partnerMember],
     ...overrides,
   };
 }

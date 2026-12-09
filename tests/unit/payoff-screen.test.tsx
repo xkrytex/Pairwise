@@ -176,6 +176,7 @@ describe('Payoff screen', () => {
 
   afterEach(async () => {
     cleanup();
+    db.close();
     await db.delete();
   });
 

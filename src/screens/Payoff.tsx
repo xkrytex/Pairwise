@@ -15,7 +15,7 @@ import {
 } from '../lib/payoff';
 import { andList } from '../lib/weekly';
 import { usePlanData } from '../plan/usePlan';
-import { AmountField, Hero } from '../ui/primitives';
+import { AmountField, Hero, Notice } from '../ui/primitives';
 
 export type PayoffProps = {
   household: Household;
@@ -84,40 +84,88 @@ function PayCard({
 
 export function Payoff({ household, db, today }: PayoffProps) {
   const activeDb = db ?? getAppDatabase();
-  const { back } = useNavigation();
+  const { back, push } = useNavigation();
   const currentToday = today ?? todayIn(household.timezone);
   const baseMonth = monthOf(currentToday);
 
   const planData = usePlanData(household, currentToday, activeDb);
   const query = useLiveQuery(async () => {
-    const [debts, transactions, extraRow] = await Promise.all([
-      activeDb.debts.where('household_id').equals(household.id).toArray(),
-      activeDb.transactions
-        .where('household_id')
-        .equals(household.id)
-        .toArray(),
-      activeDb.meta.get(PAYOFF_EXTRA_KEY),
-    ]);
-    return {
-      debts,
-      transactions,
-      storedExtra: parseStoredExtra(extraRow?.value),
-    };
+    try {
+      const [debts, transactions, extraRow] = await Promise.all([
+        activeDb.debts.where('household_id').equals(household.id).toArray(),
+        activeDb.transactions
+          .where('household_id')
+          .equals(household.id)
+          .toArray(),
+        activeDb.meta.get(PAYOFF_EXTRA_KEY),
+      ]);
+      return {
+        status: 'ready' as const,
+        debts,
+        transactions,
+        storedExtra: parseStoredExtra(extraRow?.value),
+      };
+    } catch {
+      return { status: 'error' as const };
+    }
   }, [activeDb, household.id]);
 
-  const [draftText, setDraftText] = useState<string | null>(null);
-  const [optimisticExtra, setOptimisticExtra] = useState<bigint | null>(null);
+  const [draft, setDraft] = useState<{
+    db: AppDatabase;
+    householdId: string;
+    text: string;
+  } | null>(null);
+  const [optimistic, setOptimistic] = useState<{
+    db: AppDatabase;
+    householdId: string;
+    value: bigint;
+  } | null>(null);
+
+  if (query?.status === 'error') {
+    return (
+      <>
+        <Hero
+          title="Rencana pelunasan"
+          back
+          onBack={back}
+          onSettings={() => push('settings')}
+        />
+        <div className="pad">
+          <Notice tone="red" title="Gagal memuat rencana pelunasan">
+            Data di perangkat belum bisa dibaca. Muat ulang aplikasi lalu coba
+            lagi.
+          </Notice>
+        </div>
+      </>
+    );
+  }
 
   if (!planData || !query) {
     return (
       <>
-        <Hero title="Rencana pelunasan" back onBack={back} />
+        <Hero
+          title="Rencana pelunasan"
+          back
+          onBack={back}
+          onSettings={() => push('settings')}
+        />
         <div className="pad">
           <p className="empty">Memuat rencana pelunasan...</p>
         </div>
       </>
     );
   }
+
+  const draftText =
+    draft && draft.db === activeDb && draft.householdId === household.id
+      ? draft.text
+      : null;
+  const optimisticExtra =
+    optimistic &&
+    optimistic.db === activeDb &&
+    optimistic.householdId === household.id
+      ? optimistic.value
+      : null;
 
   const persistedExtra = query.storedExtra;
   const extra =
@@ -127,23 +175,27 @@ export function Payoff({ household, db, today }: PayoffProps) {
   const inputValue = draftText ?? formatInputAmount(extra);
 
   function handleInputChange(next: string) {
-    setDraftText(next);
+    setDraft({ db: activeDb, householdId: household.id, text: next });
     const parsed = parseRupiah(next);
     const nextExtra = parsed !== null && parsed >= 0n ? parsed : 0n;
-    setOptimisticExtra(nextExtra);
-    void activeDb.meta.put({
-      key: PAYOFF_EXTRA_KEY,
-      value: nextExtra.toString(),
-    });
+    setOptimistic({ db: activeDb, householdId: household.id, value: nextExtra });
+    void activeDb.meta
+      .put({
+        key: PAYOFF_EXTRA_KEY,
+        value: nextExtra.toString(),
+      })
+      .catch(console.error);
   }
 
   function handlePreset(value: bigint) {
-    setDraftText(null);
-    setOptimisticExtra(value);
-    void activeDb.meta.put({
-      key: PAYOFF_EXTRA_KEY,
-      value: value.toString(),
-    });
+    setDraft(null);
+    setOptimistic({ db: activeDb, householdId: household.id, value });
+    void activeDb.meta
+      .put({
+        key: PAYOFF_EXTRA_KEY,
+        value: value.toString(),
+      })
+      .catch(console.error);
   }
 
   const rules = planData.rules.map((item) => item.row);
@@ -163,7 +215,12 @@ export function Payoff({ household, db, today }: PayoffProps) {
   if (!planRate || !planSmall) {
     return (
       <>
-        <Hero title="Rencana pelunasan" back onBack={back}>
+        <Hero
+          title="Rencana pelunasan"
+          back
+          onBack={back}
+          onSettings={() => push('settings')}
+        >
           <p className="headline md">Tidak ada utang.</p>
           <p className="lead">
             Cicilan dan utang ke orang yang dicatat akan muncul di sini.
@@ -187,7 +244,12 @@ export function Payoff({ household, db, today }: PayoffProps) {
 
   return (
     <>
-      <Hero title="Rencana pelunasan" back onBack={back}>
+      <Hero
+        title="Rencana pelunasan"
+        back
+        onBack={back}
+        onSettings={() => push('settings')}
+      >
         <p className="headline md num">
           {best.months !== null
             ? `Bebas utang ${monthLabel(addMonths(baseMonth, best.months - 1))}.`

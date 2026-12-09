@@ -7,13 +7,13 @@ import {
   type SessionUser,
 } from './auth/session';
 import { HouseholdSetup } from './dev/HouseholdSetup';
-import { LoginScreen } from './dev/LoginScreen';
 import {
   loadCachedHousehold,
   loadHousehold,
   type Household,
 } from './household/household';
 import { getSupabase } from './lib/supabase';
+import { Login } from './screens/Login';
 import { Hero, SheetProvider, ToastProvider } from './ui/primitives';
 
 type HouseholdState = {
@@ -312,6 +312,19 @@ export function App() {
     setUser(null);
   }, []);
 
+  const handleSignedIn = useCallback(() => {
+    void getSupabase()
+      .auth.getSession()
+      .then(({ data, error }) => {
+        if (!error && data.session?.user) {
+          applySessionUser(data.session.user);
+        }
+      })
+      .catch(() => {
+        // Auth listener handles session updates if getSession rejects.
+      });
+  }, [applySessionUser]);
+
   if (!authReady) {
     return (
       <StandaloneFrame title="Pairwise">
@@ -326,7 +339,7 @@ export function App() {
   if (!user) {
     return (
       <StandaloneFrame title="Masuk · Pairwise">
-        <LoginScreen />
+        <Login onSignedIn={handleSignedIn} />
       </StandaloneFrame>
     );
   }

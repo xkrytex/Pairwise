@@ -202,7 +202,7 @@ describe('App', () => {
 
     render(<App />);
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Masuk' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
     });
 
     await act(async () => {
@@ -386,7 +386,7 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keluar tetap' }));
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Masuk' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
     });
     expect(mocks.signOut).toHaveBeenNthCalledWith(3, { force: true });
   });
@@ -502,7 +502,7 @@ describe('App', () => {
     fireEvent.click(forceButton);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Masuk' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
     });
   });
 
@@ -666,8 +666,9 @@ describe('App', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Masuk' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
     });
+    expect(screen.getByRole('button', { name: 'Masuk' })).toBeTruthy();
     expect(screen.queryByRole('navigation')).toBeNull();
   });
 

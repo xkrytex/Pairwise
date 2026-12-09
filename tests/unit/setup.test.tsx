@@ -735,9 +735,13 @@ describe('Setup', () => {
       rejectLoad = rej;
     });
 
-    const spy = vi.spyOn(db.wallets, 'filter').mockReturnValue({
-      toArray: () => pendingLoad,
-    } as unknown as ReturnType<typeof db.wallets.filter>);
+    const spy = vi.spyOn(db.wallets, 'where').mockReturnValue({
+      equals: () => ({
+        filter: () => ({
+          toArray: () => pendingLoad,
+        }),
+      }),
+    } as unknown as ReturnType<typeof db.wallets.where>);
 
     renderWithToast(<Setup household={makeHousehold()} />);
 
@@ -760,5 +764,141 @@ describe('Setup', () => {
     });
 
     spy.mockRestore();
+  });
+
+  test('reactively updates Step 2 when synced wallets arrive after Setup mounts', async () => {
+    const user = userEvent.setup();
+    const household = makeHousehold();
+    const onCompleted = vi.fn();
+
+    renderWithToast(
+      <Setup
+        household={household}
+        currentUserId="admin-1"
+        onCompleted={onCompleted}
+      />,
+    );
+
+    // Let initial empty query settle while filling Step 1, then simulate async pullChanges arrival.
+    await user.type(screen.getByLabelText('Gaji per bulan'), '8jt');
+    await waitFor(async () => {
+      expect(await db.wallets.count()).toBe(0);
+    });
+
+    await db.wallets.bulkPut([
+      {
+        id: crypto.randomUUID(),
+        household_id: household.id,
+        name: 'BCA Keluarga',
+        kind: 'bank',
+        owner_user_id: null,
+        currency: 'IDR',
+        opening_balance: '1500000',
+        reconciled_on: null,
+        sort_order: 0,
+        hlc: '2026-12-01T00:00:00.000Z:0000:node-1',
+        updated_by: 'admin-1',
+        deleted_at: null,
+        server_seq: 1,
+        created_at: '2026-12-01T00:00:00.000Z',
+      },
+      {
+        id: crypto.randomUUID(),
+        household_id: household.id,
+        name: 'Dompet Tunai',
+        kind: 'cash',
+        owner_user_id: null,
+        currency: 'IDR',
+        opening_balance: '300000',
+        reconciled_on: null,
+        sort_order: 1,
+        hlc: '2026-12-01T00:00:01.000Z:0000:node-1',
+        updated_by: 'admin-1',
+        deleted_at: null,
+        server_seq: 2,
+        created_at: '2026-12-01T00:00:01.000Z',
+      },
+    ]);
+
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('BCA Keluarga')).toBeTruthy();
+      expect(screen.getByDisplayValue('Dompet Tunai')).toBeTruthy();
+    });
+
+    const syncedPrimary = screen.getByDisplayValue(
+      'BCA Keluarga',
+    ) as HTMLInputElement;
+    const syncedCash = screen.getByDisplayValue(
+      'Dompet Tunai',
+    ) as HTMLInputElement;
+    expect(syncedPrimary.readOnly).toBe(true);
+    expect(syncedCash.readOnly).toBe(true);
+    expect(screen.getByDisplayValue('Rp1.500.000')).toBeTruthy();
+    expect(screen.getByDisplayValue('Rp300.000')).toBeTruthy();
+
+    expect(screen.queryByDisplayValue('Rekening utama')).toBeNull();
+    expect(screen.queryByDisplayValue('Tunai')).toBeNull();
+
+    const extraNameInput = screen.getByLabelText(
+      'Nama dompet 3',
+    ) as HTMLInputElement;
+    expect(extraNameInput.value).toBe('');
+    expect(extraNameInput.readOnly).toBe(false);
+
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Mulai pakai Pairwise' }),
+    );
+
+    await waitFor(() => {
+      expect(onCompleted).toHaveBeenCalledTimes(1);
+    });
+
+    expect(await db.wallets.count()).toBe(2);
+  });
+
+  test('preserves manually edited drafts if synced wallets arrive after user edits Step 2', async () => {
+    const user = userEvent.setup();
+    const household = makeHousehold();
+
+    renderWithToast(<Setup household={household} currentUserId="admin-1" />);
+
+    await user.type(screen.getByLabelText('Gaji per bulan'), '8jt');
+    await user.click(screen.getByRole('button', { name: 'Lanjut' }));
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('Rekening utama')).toBeTruthy();
+    });
+
+    const firstDraft = screen.getByLabelText('Nama dompet 1');
+    await user.clear(firstDraft);
+    await user.type(firstDraft, 'Mandiri Pribadi');
+
+    await db.wallets.bulkPut([
+      {
+        id: crypto.randomUUID(),
+        household_id: household.id,
+        name: 'BCA Bersama',
+        kind: 'bank',
+        owner_user_id: null,
+        currency: 'IDR',
+        opening_balance: '900000',
+        reconciled_on: null,
+        sort_order: 0,
+        hlc: '2026-12-01T00:00:00.000Z:0000:node-1',
+        updated_by: 'partner-1',
+        deleted_at: null,
+        server_seq: 1,
+        created_at: '2026-12-01T00:00:00.000Z',
+      },
+    ]);
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue('BCA Bersama')).toBeTruthy();
+    });
+    expect(screen.getByDisplayValue('Mandiri Pribadi')).toBeTruthy();
+    expect(screen.getByDisplayValue('Tunai')).toBeTruthy();
   });
 });

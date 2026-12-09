@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import { getAppDatabase, notifySyncWrite } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import { seedCategories } from '../household/defaults';
@@ -8,6 +9,7 @@ import {
   type HouseholdSupabaseClient,
   type IncomeKind,
 } from '../household/household';
+import { sortWallets } from '../lib/ledger';
 import { formatRupiah, parseRupiah } from '../lib/money';
 import { getSupabase } from '../lib/supabase';
 import { softDelete, writeLocal } from '../sync/local-write';
@@ -39,6 +41,10 @@ type WalletDraft = {
   name: string;
   bal: string;
 };
+
+type SetupWalletsQueryResult =
+  | { status: 'ready'; wallets: WalletRow[] }
+  | { status: 'error' };
 
 const SETUP_STEPS: ReadonlyArray<SetupStepMeta> = [
   {
@@ -72,6 +78,8 @@ const SETUP_STEPS: ReadonlyArray<SetupStepMeta> = [
 
 const OFFLINE_FINISH_ERROR =
   'Penyiapan awal butuh internet sekali. Sambungkan HP lalu tekan lagi.';
+const WALLETS_LOAD_ERROR =
+  'Gagal memuat dompet dari penyimpanan perangkat. Muat ulang lalu coba lagi.';
 const DEFAULT_SAVE_PCT = 20;
 const MIN_SAVE_PCT = 0;
 const MAX_SAVE_PCT = 50;
@@ -94,15 +102,6 @@ function makeWalletDraft(name = '', bal = ''): WalletDraft {
   };
 }
 
-function sortWallets(rows: WalletRow[]): WalletRow[] {
-  return [...rows].sort((a, b) => {
-    if (a.sort_order !== b.sort_order) {
-      return a.sort_order - b.sort_order;
-    }
-    return a.created_at.localeCompare(b.created_at);
-  });
-}
-
 function parsePaydayDay(raw: string): number | null {
   const trimmed = raw.trim();
   if (!/^\d+$/.test(trimmed)) {
@@ -119,7 +118,7 @@ export function Setup({
   db: dbProp,
   client: clientProp,
 }: SetupProps) {
-  const db = dbProp ?? getAppDatabase();
+  const activeDb = dbProp ?? getAppDatabase();
   const { say } = useToast();
 
   const [step, setStep] = useState(0);
@@ -129,10 +128,17 @@ export function Setup({
   );
   const [salaryInput, setSalaryInput] = useState('');
 
-  const [existingWallets, setExistingWallets] = useState<WalletRow[]>([]);
-  const [walletsLoaded, setWalletsLoaded] = useState(false);
-  const [walletsLoadError, setWalletsLoadError] = useState(false);
-  const [newWallets, setNewWallets] = useState<WalletDraft[] | null>(null);
+  const [blankDrafts] = useState<WalletDraft[]>(() => [makeWalletDraft()]);
+  const [defaultDrafts] = useState<WalletDraft[]>(() => [
+    makeWalletDraft('Rekening utama'),
+    makeWalletDraft('Tunai'),
+  ]);
+  const [editedWallets, setEditedWallets] = useState<WalletDraft[] | null>(
+    null,
+  );
+  const [ownWalletIds, setOwnWalletIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   const [savePct, setSavePct] = useState(DEFAULT_SAVE_PCT);
   const [error, setError] = useState('');
@@ -153,42 +159,34 @@ export function Setup({
   const writtenWalletIdsRef = useRef<Map<string, string>>(new Map());
   const holdingWalletIdRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    void db.wallets
-      .filter((w) => w.household_id === household.id && w.deleted_at === null)
-      .toArray()
-      .then((rows) => {
-        if (!active) {
-          return;
-        }
-        const sorted = sortWallets(rows);
-        setExistingWallets(sorted);
-        setWalletsLoaded(true);
-        setNewWallets((prev) => {
-          if (prev !== null) {
-            return prev;
-          }
-          return sorted.length > 0
-            ? [makeWalletDraft()]
-            : [makeWalletDraft('Rekening utama'), makeWalletDraft('Tunai')];
-        });
-      })
-      .catch(() => {
-        if (!active) {
-          return;
-        }
-        setExistingWallets([]);
-        setWalletsLoaded(true);
-        setWalletsLoadError(true);
-        setError(
-          'Gagal memuat dompet dari penyimpanan perangkat. Muat ulang lalu coba lagi.',
-        );
-      });
-    return () => {
-      active = false;
-    };
-  }, [db, household.id]);
+  const walletsQuery = useLiveQuery(
+    async (): Promise<SetupWalletsQueryResult> => {
+      try {
+        const rows = await activeDb.wallets
+          .where('household_id')
+          .equals(household.id)
+          .filter((w) => w.deleted_at === null)
+          .toArray();
+        return {
+          status: 'ready',
+          wallets: sortWallets(rows),
+        };
+      } catch {
+        return { status: 'error' };
+      }
+    },
+    [activeDb, household.id],
+  );
+
+  const walletsLoaded = walletsQuery !== undefined;
+  const walletsLoadError = walletsQuery?.status === 'error';
+  const existingWallets = useMemo(
+    () =>
+      walletsQuery?.status === 'ready'
+        ? walletsQuery.wallets.filter((w) => !ownWalletIds.has(w.id))
+        : [],
+    [walletsQuery, ownWalletIds],
+  );
 
   useEffect(() => {
     if (prevStepRef.current !== step) {
@@ -207,7 +205,7 @@ export function Setup({
       pendingFocusWalletIdxRef.current = null;
       newWalletNameRefs.current[idx]?.focus();
     }
-  }, [newWallets]);
+  }, [editedWallets]);
 
   const currentMeta = SETUP_STEPS[step];
   const isFixed = incomeKind === 'fixed';
@@ -217,8 +215,17 @@ export function Setup({
       ? `Bulan yang tidak punya tanggal ${parsedPayday} memakai hari terakhirnya, misalnya 28 Februari.`
       : null;
 
-  const activeNewWallets = newWallets ?? [];
+  const activeNewWallets: WalletDraft[] =
+    editedWallets !== null
+      ? editedWallets
+      : !walletsLoaded || walletsLoadError
+        ? []
+        : existingWallets.length > 0
+          ? blankDrafts
+          : defaultDrafts;
   const showFact = !(step === 0 && !isFixed);
+  const displayedError =
+    error || (step === 1 && walletsLoadError ? WALLETS_LOAD_ERROR : '');
 
   function validateStep(targetStep: number): boolean {
     if (targetStep === 0) {
@@ -296,7 +303,7 @@ export function Setup({
     const nextIdx = activeNewWallets.length;
     pendingFocusWalletIdxRef.current = nextIdx;
     setError('');
-    setNewWallets([...activeNewWallets, makeWalletDraft()]);
+    setEditedWallets([...activeNewWallets, makeWalletDraft()]);
   }
 
   function handleStepPct(delta: number) {
@@ -349,6 +356,9 @@ export function Setup({
     setError('');
 
     try {
+      const draftsToCommit = activeNewWallets;
+      setEditedWallets((prev) => prev ?? draftsToCommit);
+
       const client = clientProp ?? getSupabase();
       const userId = await resolveUserId(client);
       const adminMember =
@@ -356,12 +366,12 @@ export function Setup({
         household.members.find((m) => m.role === 'admin');
       const adminName = adminMember?.displayName.trim() || 'Kamu';
 
-      const currentCategories = await db.categories
+      const currentCategories = await activeDb.categories
         .filter((c) => c.household_id === household.id)
         .toArray();
-      await seedCategories(db, household.id, currentCategories);
+      await seedCategories(activeDb, household.id, currentCategories);
 
-      const currentWallets = await db.wallets
+      const currentWallets = await activeDb.wallets
         .filter((w) => w.household_id === household.id && w.deleted_at === null)
         .toArray();
       let nextSortOrder =
@@ -369,14 +379,14 @@ export function Setup({
         1;
       let walletWrites = 0;
 
-      for (const draft of activeNewWallets) {
+      for (const draft of draftsToCommit) {
         const name = draft.name.trim();
         const existingId = writtenWalletIdsRef.current.get(draft.key);
 
         if (!name) {
           if (existingId) {
             if (currentWallets.some((w) => w.id === existingId)) {
-              await softDelete(db, 'wallets', existingId);
+              await softDelete(activeDb, 'wallets', existingId);
               walletWrites += 1;
             }
             writtenWalletIdsRef.current.delete(draft.key);
@@ -398,7 +408,7 @@ export function Setup({
           ) {
             continue;
           }
-          await writeLocal(db, 'wallets', {
+          await writeLocal(activeDb, 'wallets', {
             id: existingId,
             household_id: household.id,
             name,
@@ -417,7 +427,12 @@ export function Setup({
 
         const newId = crypto.randomUUID();
         writtenWalletIdsRef.current.set(draft.key, newId);
-        await writeLocal(db, 'wallets', {
+        setOwnWalletIds((prev) => {
+          const next = new Set(prev);
+          next.add(newId);
+          return next;
+        });
+        await writeLocal(activeDb, 'wallets', {
           id: newId,
           household_id: household.id,
           name,
@@ -442,7 +457,12 @@ export function Setup({
           const holdingId = crypto.randomUUID();
           const holdingName = `Penampung ${adminName}`.slice(0, 60);
           holdingWalletIdRef.current = holdingId;
-          await writeLocal(db, 'wallets', {
+          setOwnWalletIds((prev) => {
+            const next = new Set(prev);
+            next.add(holdingId);
+            return next;
+          });
+          await writeLocal(activeDb, 'wallets', {
             id: holdingId,
             household_id: household.id,
             name: holdingName,
@@ -459,7 +479,7 @@ export function Setup({
         }
       } else if (holdingWalletIdRef.current !== null) {
         if (currentWallets.some((w) => w.id === holdingWalletIdRef.current)) {
-          await softDelete(db, 'wallets', holdingWalletIdRef.current);
+          await softDelete(activeDb, 'wallets', holdingWalletIdRef.current);
           walletWrites += 1;
         }
         holdingWalletIdRef.current = null;
@@ -481,7 +501,7 @@ export function Setup({
             periodMode,
           },
         },
-        db,
+        activeDb,
       );
 
       const { error: incomeError } = await client.rpc('set_member_income', {
@@ -528,13 +548,7 @@ export function Setup({
     }
 
     if (step < SETUP_STEPS.length - 1) {
-      const nextStep = step + 1;
-      setStep(nextStep);
-      if (nextStep === 1 && walletsLoadError) {
-        setError(
-          'Gagal memuat dompet dari penyimpanan perangkat. Muat ulang lalu coba lagi.',
-        );
-      }
+      setStep(step + 1);
       return;
     }
 
@@ -661,7 +675,7 @@ export function Setup({
             <>
               {!walletsLoaded ? (
                 <p className="plain meta">Memuat dompet...</p>
-              ) : (
+              ) : walletsLoadError ? null : (
                 <>
                   {existingWallets.map((wallet, idx) => (
                     <div key={wallet.id} className="two-col">
@@ -703,8 +717,8 @@ export function Setup({
                             autoComplete="off"
                             onChange={(event) => {
                               const nextVal = event.target.value;
-                              setNewWallets((prev) =>
-                                (prev ?? []).map((item, i) =>
+                              setEditedWallets((prev) =>
+                                (prev ?? activeNewWallets).map((item, i) =>
                                   i === idx ? { ...item, name: nextVal } : item,
                                 ),
                               );
@@ -726,8 +740,8 @@ export function Setup({
                             value={draft.bal}
                             onChange={(event) => {
                               const nextVal = event.target.value;
-                              setNewWallets((prev) =>
-                                (prev ?? []).map((item, i) =>
+                              setEditedWallets((prev) =>
+                                (prev ?? activeNewWallets).map((item, i) =>
                                   i === idx ? { ...item, bal: nextVal } : item,
                                 ),
                               );
@@ -784,8 +798,12 @@ export function Setup({
             </div>
           ) : null}
 
-          <p className="err" id="su-err" role={error ? 'alert' : undefined}>
-            {error}
+          <p
+            className="err"
+            id="su-err"
+            role={displayedError ? 'alert' : undefined}
+          >
+            {displayedError}
           </p>
 
           <div

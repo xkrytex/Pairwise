@@ -581,9 +581,10 @@ describe('Settings (Atur)', () => {
     const dialog = screen.getByRole('dialog');
     expect(
       within(dialog).getByText(
-        'Data tetap tersimpan di Supabase dan Google Sheets. Masuk lagi dengan email dan kata sandi yang sama.',
+        'Catatan yang sudah terkirim tetap tersimpan. Masuk lagi dengan email dan kata sandi yang sama.',
       ),
     ).toBeTruthy();
+    expect(dialog.textContent).not.toMatch(/Supabase|Google Sheets/i);
 
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Keluar' }));

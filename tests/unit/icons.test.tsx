@@ -94,6 +94,7 @@ describe('PWA app icon assets and manifest config', () => {
     expect(config).toContain("src: 'icons/icon-192.png'");
     expect(config).toContain("src: 'icons/icon-512.png'");
     expect(config).toContain("src: 'icons/icon-maskable-512.png'");
+    expect(config.match(/purpose:\s*'any'/g)).toHaveLength(2);
     expect(config).toContain("purpose: 'maskable'");
   });
 });

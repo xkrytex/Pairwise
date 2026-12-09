@@ -288,8 +288,13 @@ export function Settings({
         },
         activeDb,
       );
-      await onHouseholdUpdated?.();
-    } catch {
+      try {
+        await onHouseholdUpdated?.();
+      } catch {
+        // Share update persisted; parent household reload is best-effort.
+      }
+    } catch (err) {
+      console.error(err);
       if (mountedRef.current) {
         setShareOverride({
           sourceSavePct,
@@ -434,12 +439,14 @@ export function Settings({
                   className="full stepper"
                   role="group"
                   aria-labelledby="spL"
+                  aria-busy={savingPct || undefined}
                 >
                   <button
                     ref={routineMinusRef}
                     type="button"
                     aria-label="Kurangi Porsi dari uang masuk rutin 5%"
-                    disabled={savePct <= MIN_SAVE_PCT || savingPct}
+                    disabled={savePct <= MIN_SAVE_PCT}
+                    aria-disabled={savingPct || undefined}
                     onClick={() => void handleStepShare('savePct', -5)}
                   >
                     −
@@ -449,7 +456,8 @@ export function Settings({
                     ref={routinePlusRef}
                     type="button"
                     aria-label="Tambah Porsi dari uang masuk rutin 5%"
-                    disabled={savePct >= MAX_SAVE_PCT || savingPct}
+                    disabled={savePct >= MAX_SAVE_PCT}
+                    aria-disabled={savingPct || undefined}
                     onClick={() => void handleStepShare('savePct', 5)}
                   >
                     +
@@ -467,12 +475,14 @@ export function Settings({
                   className="full stepper"
                   role="group"
                   aria-labelledby="wpL"
+                  aria-busy={savingPct || undefined}
                 >
                   <button
                     ref={windfallMinusRef}
                     type="button"
                     aria-label="Kurangi Porsi dari uang tak terduga 5%"
-                    disabled={windfallPct <= MIN_WINDFALL_PCT || savingPct}
+                    disabled={windfallPct <= MIN_WINDFALL_PCT}
+                    aria-disabled={savingPct || undefined}
                     onClick={() => void handleStepShare('windfallPct', -5)}
                   >
                     −
@@ -482,7 +492,8 @@ export function Settings({
                     ref={windfallPlusRef}
                     type="button"
                     aria-label="Tambah Porsi dari uang tak terduga 5%"
-                    disabled={windfallPct >= MAX_WINDFALL_PCT || savingPct}
+                    disabled={windfallPct >= MAX_WINDFALL_PCT}
+                    aria-disabled={savingPct || undefined}
                     onClick={() => void handleStepShare('windfallPct', 5)}
                   >
                     +

@@ -773,11 +773,11 @@ describe('Settings (Atur)', () => {
     expect(within(routineGroup).getByText('20%')).toBeTruthy();
     expect(within(windfallGroup).getByText('50%')).toBeTruthy();
 
-    fireEvent.click(
-      within(routineGroup).getByRole('button', {
-        name: 'Tambah Porsi dari uang masuk rutin 5%',
-      }),
-    );
+    const routinePlus = within(routineGroup).getByRole('button', {
+      name: 'Tambah Porsi dari uang masuk rutin 5%',
+    });
+    routinePlus.focus();
+    fireEvent.click(routinePlus);
 
     await waitFor(() => {
       expect(mocks.updateHouseholdSetup).toHaveBeenCalledWith(
@@ -789,12 +789,13 @@ describe('Settings (Atur)', () => {
       expect(onHouseholdUpdated).toHaveBeenCalledTimes(1);
     });
     expect(within(routineGroup).getByText('25%')).toBeTruthy();
+    expect(document.activeElement).toBe(routinePlus);
 
-    fireEvent.click(
-      within(windfallGroup).getByRole('button', {
-        name: 'Kurangi Porsi dari uang tak terduga 5%',
-      }),
-    );
+    const windfallMinus = within(windfallGroup).getByRole('button', {
+      name: 'Kurangi Porsi dari uang tak terduga 5%',
+    });
+    windfallMinus.focus();
+    fireEvent.click(windfallMinus);
 
     await waitFor(() => {
       expect(mocks.updateHouseholdSetup).toHaveBeenLastCalledWith(
@@ -806,6 +807,7 @@ describe('Settings (Atur)', () => {
       expect(onHouseholdUpdated).toHaveBeenCalledTimes(2);
     });
     expect(within(windfallGroup).getByText('45%')).toBeTruthy();
+    expect(document.activeElement).toBe(windfallMinus);
   });
 
   test('clamps routine share to 5-50% and windfall share to 5-100%, and reverts on error', async () => {

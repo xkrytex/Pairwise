@@ -57,10 +57,47 @@ type AllocQueryData =
       wallets: WalletRow[];
       categories: CategoryRow[];
       goals: GoalRow[];
+      alreadyAllocated: boolean;
     }
   | { status: 'error' };
 
 const WINDFALL_CATEGORY_NAME = normalizeCategoryName('Uang tak terduga');
+
+function hasSavingsAllocation(
+  wallets: WalletRow[],
+  childTransfers: TransactionRow[],
+): boolean {
+  const savingsIds = new Set(
+    wallets
+      .filter((w) => w.deleted_at === null && w.kind === 'savings')
+      .map((w) => w.id),
+  );
+  return childTransfers.some(
+    (tx) =>
+      tx.deleted_at === null &&
+      tx.kind === 'transfer' &&
+      tx.to_wallet_id !== null &&
+      savingsIds.has(tx.to_wallet_id),
+  );
+}
+
+async function fetchChildAllocationTransfers(
+  db: AppDatabase,
+  householdId: string,
+  incomeTxId: string,
+): Promise<TransactionRow[]> {
+  return db.transactions
+    .where('household_id')
+    .equals(householdId)
+    .filter(
+      (tx) =>
+        tx.deleted_at === null &&
+        tx.kind === 'transfer' &&
+        tx.parent_id === incomeTxId &&
+        tx.to_wallet_id !== null,
+    )
+    .toArray();
+}
 
 function formatEditableAmount(amount: bigint): string {
   return amount > 0n ? formatRupiah(amount).replace(/^-?Rp/, '') : '';
@@ -138,24 +175,26 @@ function AllocSheetContent({
 
   const queryData = useLiveQuery(async (): Promise<AllocQueryData> => {
     try {
-      const [incomeTx, wallets, categories, goals] = await Promise.all([
-        activeDb.transactions.get(incomeTxId),
-        activeDb.wallets
-          .where('household_id')
-          .equals(household.id)
-          .filter((w) => w.deleted_at === null)
-          .toArray(),
-        activeDb.categories
-          .where('household_id')
-          .equals(household.id)
-          .filter((c) => c.deleted_at === null)
-          .toArray(),
-        activeDb.goals
-          .where('household_id')
-          .equals(household.id)
-          .filter((g) => g.deleted_at === null)
-          .toArray(),
-      ]);
+      const [incomeTx, wallets, categories, goals, childTransfers] =
+        await Promise.all([
+          activeDb.transactions.get(incomeTxId),
+          activeDb.wallets
+            .where('household_id')
+            .equals(household.id)
+            .filter((w) => w.deleted_at === null)
+            .toArray(),
+          activeDb.categories
+            .where('household_id')
+            .equals(household.id)
+            .filter((c) => c.deleted_at === null)
+            .toArray(),
+          activeDb.goals
+            .where('household_id')
+            .equals(household.id)
+            .filter((g) => g.deleted_at === null)
+            .toArray(),
+          fetchChildAllocationTransfers(activeDb, household.id, incomeTxId),
+        ]);
 
       const validIncomeTx =
         incomeTx &&
@@ -171,6 +210,7 @@ function AllocSheetContent({
         wallets,
         categories,
         goals,
+        alreadyAllocated: hasSavingsAllocation(wallets, childTransfers),
       };
     } catch {
       return { status: 'error' };
@@ -179,17 +219,20 @@ function AllocSheetContent({
 
   const validIncomeTx =
     queryData?.status === 'ready' ? queryData.incomeTx : null;
+  const alreadyAllocated =
+    queryData?.status === 'ready' ? queryData.alreadyAllocated : false;
 
   useEffect(() => {
     if (
       validIncomeTx &&
+      !alreadyAllocated &&
       !initialFocusDoneRef.current &&
       !isEditingAmount
     ) {
       initialFocusDoneRef.current = true;
       submitBtnRef.current?.focus({ preventScroll: true });
     }
-  }, [validIncomeTx, isEditingAmount]);
+  }, [validIncomeTx, alreadyAllocated, isEditingAmount]);
   const wallets = useMemo(
     () => (queryData?.status === 'ready' ? queryData.wallets : []),
     [queryData],
@@ -306,6 +349,30 @@ function AllocSheetContent({
     );
   }
 
+  if (alreadyAllocated && !submitting) {
+    return (
+      <>
+        <h2 id={SHEET_TITLE_ID}>Sisihkan ke tabungan</h2>
+        <p className="plain meta">
+          Uang masuk ini sudah disisihkan ke tabungan.
+        </p>
+        <div
+          className="sheet-act"
+          style={{ marginTop: '1rem', gridTemplateColumns: '1fr' }}
+        >
+          <button
+            type="button"
+            className="secondary"
+            data-autofocus=""
+            onClick={onClose}
+          >
+            Tutup
+          </button>
+        </div>
+      </>
+    );
+  }
+
   const incomeTitle = `${incomeLabel} ${formatRupiah(incomeAmount)}`;
   const holdingOwner =
     isHolding && wallet
@@ -394,6 +461,22 @@ function AllocSheetContent({
     setError('');
 
     try {
+      const [liveSavingsWallets, liveChildTransfers] = await Promise.all([
+        activeDb.wallets
+          .where('household_id')
+          .equals(household.id)
+          .filter((w) => w.deleted_at === null && w.kind === 'savings')
+          .toArray(),
+        fetchChildAllocationTransfers(activeDb, household.id, validIncomeTx.id),
+      ]);
+      if (hasSavingsAllocation(liveSavingsWallets, liveChildTransfers)) {
+        if (mountedRef.current) {
+          onClose();
+        }
+        say('Uang masuk ini sudah disisihkan ke tabungan.');
+        return;
+      }
+
       const monthlyContribution = saveTarget(
         incomeTotal(household.members),
         household.settings.savePct,

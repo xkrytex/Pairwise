@@ -493,12 +493,29 @@ describe('AllocSheet', () => {
     firstRender.unmount();
     cleanup();
 
-    // When viewed by the holding wallet owner (PARTNER_ID), owner label maps to "kamu"
+    // When viewed by the holding wallet owner (PARTNER_ID) on an unallocated income, owner label maps to "kamu"
+    const holdingTx2 = await writeLocal(db, 'transactions', {
+      id: 'tx-hold-owner-view',
+      household_id: HOUSEHOLD_ID,
+      kind: 'income',
+      occurred_on: '2026-12-07',
+      wallet_id: 'w-hold',
+      to_wallet_id: null,
+      amount: '3500000',
+      category_id: 'cat-usaha',
+      paid_by: PARTNER_ID,
+      note: 'Proyek Rina',
+      tags: [],
+      parent_id: null,
+      deleted_at: null,
+      created_at: '2026-12-07T01:00:00.000Z',
+    });
+
     renderInsideProviders(
       <SheetTriggerHarness
         renderSheet={(close) => (
           <AllocSheet
-            incomeTxId={holdingTx.id}
+            incomeTxId={holdingTx2.id}
             household={makeHousehold()}
             currentUserId={PARTNER_ID}
             db={db}
@@ -610,6 +627,9 @@ describe('AllocSheet', () => {
     fireEvent.change(amountInput, { target: { value: '2jt' } });
     expect(within(dialog).getByText('Terbaca Rp2.000.000')).toBeTruthy();
     expect(within(dialog).queryByRole('alert')).toBeNull();
+    const allocList = dialog.querySelector('.alloc-list');
+    expect(allocList?.textContent).toContain('Rp1.350.000');
+    expect(allocList?.textContent).toContain('Rp650.000');
     const updatedBtn = within(dialog).getByRole('button', {
       name: 'Sisihkan Rp2.000.000',
     });
@@ -1137,5 +1157,163 @@ describe('AllocSheet', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull();
     });
+  });
+
+  test('already-allocated income shows informative message and handleSubmit blocks duplicate transfers on concurrent allocation', async () => {
+    await seedWalletsAndCategories(db);
+    const { savings, emergency } = await seedSavingsAndPlan(db);
+
+    const alreadyAllocatedTx = await writeLocal(db, 'transactions', {
+      id: 'tx-already-alloc',
+      household_id: HOUSEHOLD_ID,
+      kind: 'income',
+      occurred_on: '2026-12-01',
+      wallet_id: 'w-bca',
+      to_wallet_id: null,
+      amount: '8000000',
+      category_id: 'cat-gaji',
+      paid_by: ADMIN_ID,
+      note: 'Gaji sudah disisihkan',
+      tags: [],
+      parent_id: null,
+      deleted_at: null,
+      created_at: '2026-12-01T01:00:00.000Z',
+    });
+
+    await writeLocal(db, 'transactions', {
+      id: 'tx-already-alloc-child',
+      household_id: HOUSEHOLD_ID,
+      kind: 'transfer',
+      occurred_on: '2026-12-01',
+      wallet_id: 'w-bca',
+      to_wallet_id: savings.id,
+      amount: '1600000',
+      category_id: null,
+      paid_by: ADMIN_ID,
+      note: 'Disisihkan dari gaji',
+      tags: [],
+      parent_id: alreadyAllocatedTx.id,
+      goal_id: emergency.id,
+      deleted_at: null,
+      created_at: '2026-12-01T01:02:00.000Z',
+    });
+
+    // 1. Opening AllocSheet for already-allocated income renders informative state without form
+    const first = renderInsideProviders(
+      <SheetTriggerHarness
+        renderSheet={(close) => (
+          <AllocSheet
+            incomeTxId={alreadyAllocatedTx.id}
+            household={makeHousehold()}
+            currentUserId={ADMIN_ID}
+            db={db}
+            today="2026-12-09"
+            onClose={close}
+          />
+        )}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Buka Sheet' }));
+    const dialog1 = screen.getByRole('dialog');
+
+    await waitFor(() => {
+      expect(
+        within(dialog1).getByText(
+          'Uang masuk ini sudah disisihkan ke tabungan.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(within(dialog1).queryByRole('button', { name: /Sisihkan/ })).toBeNull();
+
+    fireEvent.click(within(dialog1).getByRole('button', { name: 'Tutup' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    first.unmount();
+    cleanup();
+
+    // 2. Concurrent allocation race: sheet opens before transfer arrives, then transfer arrives before submit
+    const raceTx = await writeLocal(db, 'transactions', {
+      id: 'tx-race-alloc',
+      household_id: HOUSEHOLD_ID,
+      kind: 'income',
+      occurred_on: '2026-12-02',
+      wallet_id: 'w-bca',
+      to_wallet_id: null,
+      amount: '4000000',
+      category_id: 'cat-gaji',
+      paid_by: ADMIN_ID,
+      note: 'Gaji race',
+      tags: [],
+      parent_id: null,
+      deleted_at: null,
+      created_at: '2026-12-02T01:00:00.000Z',
+    });
+
+    renderInsideProviders(
+      <SheetTriggerHarness
+        renderSheet={(close) => (
+          <AllocSheet
+            incomeTxId={raceTx.id}
+            household={makeHousehold()}
+            currentUserId={ADMIN_ID}
+            db={db}
+            today="2026-12-09"
+            onClose={close}
+          />
+        )}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Buka Sheet' }));
+    const dialog2 = screen.getByRole('dialog');
+
+    await waitFor(() => {
+      expect(
+        within(dialog2).getByRole('button', { name: 'Sisihkan Rp800.000' }),
+      ).toBeTruthy();
+    });
+
+    // Simulate concurrent transfer written to Dexie without waiting for liveQuery re-render before submit
+    const submitBtn = within(dialog2).getByRole('button', {
+      name: 'Sisihkan Rp800.000',
+    });
+    await db.transactions.add({
+      id: 'tx-race-child',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-12-02T01:02:00.000Z',
+      kind: 'transfer',
+      occurred_on: '2026-12-02',
+      wallet_id: 'w-bca',
+      to_wallet_id: savings.id,
+      amount: '800000',
+      category_id: null,
+      paid_by: ADMIN_ID,
+      note: 'Disisihkan dari gaji',
+      tags: [],
+      parent_id: raceTx.id,
+      splits: null,
+      goal_id: emergency.id,
+      rule_id: null,
+    });
+
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    expect(screen.getByRole('status').textContent).toBe(
+      'Uang masuk ini sudah disisihkan ke tabungan.',
+    );
+    const raceTransfers = (await db.transactions.toArray()).filter(
+      (tx) => tx.kind === 'transfer' && tx.parent_id === raceTx.id,
+    );
+    expect(raceTransfers).toHaveLength(1);
   });
 });

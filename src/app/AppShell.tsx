@@ -1,8 +1,7 @@
 import { useContext } from 'react';
 import { HouseholdSetup } from '../dev/HouseholdSetup';
-import { SyncBadge } from '../dev/SyncBadge';
-import { TestLedger } from '../dev/TestLedger';
 import type { Household } from '../household/household';
+import { Home } from '../screens/Home';
 import { Icon } from '../ui/icons';
 import {
   Hero,
@@ -17,7 +16,6 @@ import {
   NavigationProvider,
   useNavigation,
 } from './navigation';
-import { SyncChip } from './SyncChip';
 
 export type AppShellProps = {
   household: Household;
@@ -30,7 +28,6 @@ function AppShellContent({
   household,
   currentUserId,
   onHouseholdUpdated,
-  onSignedOut,
 }: AppShellProps) {
   const { state, params, goTab, push, back } = useNavigation();
   const { openSheet, closeSheet } = useSheet();
@@ -155,43 +152,10 @@ function AppShellContent({
     }
 
     return (
-      <>
-        <Hero
-          title="Pairwise"
-          sync={<SyncChip timeZone={household.timezone} />}
-          onSettings={() => push('settings')}
-        >
-          <p className="lead">{household.name}</p>
-        </Hero>
-        <div className="pad">
-          <div className="btn-row">
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => push('wallets')}
-            >
-              Dompet
-            </button>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => push('history')}
-            >
-              Riwayat
-            </button>
-          </div>
-          <SyncBadge />
-          <HouseholdSetup
-            household={household}
-            onHouseholdUpdated={onHouseholdUpdated}
-          />
-          <TestLedger
-            household={household}
-            currentUserId={currentUserId}
-            onSignedOut={onSignedOut}
-          />
-        </div>
-      </>
+      <Home
+        household={household}
+        currentUserId={currentUserId}
+      />
     );
   }
 

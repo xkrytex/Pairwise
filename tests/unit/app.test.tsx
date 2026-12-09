@@ -191,7 +191,10 @@ describe('App', () => {
     expect(
       screen.getByRole('navigation', { name: 'Menu utama' }),
     ).toBeTruthy();
-    expect(screen.getByText('Keluarga Harmoni')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText('Uang keluar Rp0')).toBeTruthy();
+    });
   });
 
   test('never flashes Buat rumah tangga right after sign-in before loadHousehold settles', async () => {
@@ -252,9 +255,12 @@ describe('App', () => {
       expect(
         screen.getByRole('navigation', { name: 'Menu utama' }),
       ).toBeTruthy();
-      expect(screen.getByText('Keluarga Satu')).toBeTruthy();
+      expect(screen.getByText(/sejak gajian/)).toBeTruthy();
     });
     expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    expect(mocks.startSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'hh-1', name: 'Keluarga Satu' }),
+    );
 
     await act(async () => {
       authListener?.('SIGNED_IN', {
@@ -269,12 +275,27 @@ describe('App', () => {
     expect(stopSessionSpy).toHaveBeenCalledTimes(1);
 
     await act(async () => {
-      user2Deferred.resolve(makeHousehold({ id: 'hh-2', name: 'Keluarga Dua' }));
+      user2Deferred.resolve(
+        makeHousehold({
+          id: 'hh-2',
+          name: 'Keluarga Dua',
+          payday: 10,
+          settings: {
+            setupDone: true,
+            savePct: 20,
+            windfallPct: 50,
+            periodMode: 'start_day',
+          },
+        }),
+      );
       await Promise.resolve();
     });
 
-    expect(screen.getByText('Keluarga Dua')).toBeTruthy();
+    expect(screen.getByText(/sejak awal periode/)).toBeTruthy();
     expect(mocks.startSession).toHaveBeenCalledTimes(2);
+    expect(mocks.startSession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 'hh-2', name: 'Keluarga Dua' }),
+    );
   });
 
   test('does not restart SyncEngine or Realtime channel when household members refresh', async () => {
@@ -309,11 +330,16 @@ describe('App', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText('Keluarga Harmoni')).toBeTruthy();
+      expect(
+        screen.getByRole('navigation', { name: 'Menu utama' }),
+      ).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Atur' })).toBeTruthy();
     });
 
     expect(mocks.startSession).toHaveBeenCalledTimes(1);
     expect(stopSessionSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Atur' }));
 
     fireEvent.change(screen.getByLabelText('Nama tampilan anggota'), {
       target: { value: 'Istri' },
@@ -572,9 +598,15 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Coba lagi' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Keluarga Pulih')).toBeTruthy();
+      expect(
+        screen.getByRole('navigation', { name: 'Menu utama' }),
+      ).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
     });
     expect(mocks.startSession).toHaveBeenCalledTimes(1);
+    expect(mocks.startSession).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Keluarga Pulih' }),
+    );
   });
 
   test('renders 5-button BottomNav with aria-current="page" on Beranda immediately from cached household with setupDone=true', async () => {
@@ -776,7 +808,7 @@ describe('App', () => {
             setupDone: true,
             savePct: 20,
             windfallPct: 50,
-            periodMode: 'payday',
+            periodMode: 'start_day',
           },
         }),
       );
@@ -787,8 +819,11 @@ describe('App', () => {
       expect(
         screen.getByRole('navigation', { name: 'Menu utama' }),
       ).toBeTruthy();
+      expect(screen.getByText(/sejak awal periode/)).toBeTruthy();
     });
-    expect(screen.getByText('Keluarga Offline')).toBeTruthy();
+    expect(mocks.startSession).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'Keluarga Offline' }),
+    );
     expect(
       screen.queryByText(
         'Gagal memuat data rumah tangga. Periksa koneksi lalu coba lagi.',

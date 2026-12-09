@@ -185,7 +185,7 @@ export function Login({ onSignedIn, notice }: LoginProps) {
             autoComplete="current-password"
             inputRef={passwordRef}
           />
-          <p className="err" id="lerr" role="alert">
+          <p className="err" id="lerr" role={error ? 'alert' : undefined}>
             {error}
           </p>
           <button type="submit" className="primary" disabled={submitting}>

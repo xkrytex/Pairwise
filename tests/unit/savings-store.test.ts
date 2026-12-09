@@ -513,4 +513,40 @@ describe('savings/store goals and useSavingsData', () => {
     expect(data.debts.map((d) => d.debt.id)).toEqual([activeDebt.id]);
     expect(data.debts[0].remaining).toBe(1_000_000n);
   });
+
+  test('useSavingsData excludes removed irregular member from holding summary', async () => {
+    await writeLocal(
+      db,
+      'wallets',
+      {
+        id: '33333333-3333-4333-8333-333333333399',
+        household_id: HOUSEHOLD_ID,
+        name: 'Penampung Rina',
+        kind: 'holding',
+        owner_user_id: PARTNER_ID,
+        currency: 'IDR',
+        opening_balance: '4300000',
+        reconciled_on: null,
+        sort_order: 1,
+        deleted_at: null,
+        created_at: '2026-11-25T00:00:00.000Z',
+      },
+      1765000001000,
+    );
+
+    const householdWithRemoved = makeHousehold();
+    householdWithRemoved.members[1] = {
+      ...householdWithRemoved.members[1],
+      removedAt: '2026-12-09T10:00:00.000Z',
+    };
+
+    const { result } = renderHook(() =>
+      useSavingsData(householdWithRemoved, TODAY, db),
+    );
+    await waitFor(() => {
+      expect(result.current).toBeDefined();
+    });
+
+    expect(result.current!.holding).toBeNull();
+  });
 });

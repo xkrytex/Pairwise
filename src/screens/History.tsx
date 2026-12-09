@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useNavigation } from '../app/navigation';
 import { getAppDatabase } from '../auth/session';
 import type { AppDatabase, OutboxEntry } from '../db/database';
-import type { Household } from '../household/household';
+import { activeMembers, type Household } from '../household/household';
 import {
   dayName,
   formatDateShort,
@@ -89,10 +89,11 @@ function resolvePartnerName(
   currentUserId: string,
 ): string {
   const isAdmin = household.role === 'admin';
-  const otherMember = household.members.find(
+  const currentMembers = activeMembers(household.members);
+  const otherMember = currentMembers.find(
     (m) => m.userId !== currentUserId && m.displayName.trim().length > 0,
   );
-  const adminMember = household.members.find(
+  const adminMember = currentMembers.find(
     (m) => m.role === 'admin' && m.displayName.trim().length > 0,
   );
   return isAdmin

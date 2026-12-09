@@ -7,6 +7,7 @@ import {
   type SessionUser,
 } from './auth/session';
 import {
+  activeMembers,
   isActiveMember,
   isRemovedHousehold,
   loadCachedHousehold,
@@ -443,8 +444,9 @@ export function App() {
     }
 
     const adminName =
-      activeHousehold.members.find((member) => member.role === 'admin')
-        ?.displayName || 'admin';
+      activeMembers(activeHousehold.members).find(
+        (member) => member.role === 'admin',
+      )?.displayName || 'admin';
 
     return (
       <StandaloneFrame title="Pairwise">

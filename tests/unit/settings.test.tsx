@@ -915,4 +915,38 @@ describe('Settings (Atur)', () => {
       screen.queryByRole('group', { name: 'Porsi dari uang tak terduga' }),
     ).toBeNull();
   });
+
+  test('hides removed members from Rumah tangga list and partner sync meta', async () => {
+    const householdWithRemoved = makeHousehold({
+      members: [
+        {
+          userId: ADMIN_ID,
+          displayName: 'Budi',
+          role: 'admin',
+          incomeKind: 'fixed',
+          monthlyAllowance: null,
+          expectedIncome: 8_000_000n,
+          removedAt: null,
+        },
+        {
+          userId: PARTNER_ID,
+          displayName: 'Rina',
+          role: 'member',
+          incomeKind: 'irregular',
+          monthlyAllowance: 1_500_000n,
+          expectedIncome: null,
+          removedAt: '2026-12-09T10:00:00.000Z',
+        },
+      ],
+    });
+    mocks.listMembers.mockResolvedValueOnce(householdWithRemoved.members);
+
+    renderSettings({ household: householdWithRemoved });
+
+    await waitFor(() => {
+      expect(screen.getByText('Budi, admin')).toBeTruthy();
+    });
+    expect(screen.queryByText('Rina')).toBeNull();
+    expect(screen.queryByText(/HP Rina/)).toBeNull();
+  });
 });

@@ -370,7 +370,7 @@ async function executeRemoveMember(
     return fail(403, 'NOT_ADMIN');
   }
 
-  if (input.userId === deps.callerId) {
+  if (input.userId.toLowerCase() === deps.callerId.toLowerCase()) {
     return fail(400, 'CANNOT_REMOVE_SELF');
   }
 

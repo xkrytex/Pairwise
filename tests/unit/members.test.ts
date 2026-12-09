@@ -418,6 +418,7 @@ describe('listMembers', () => {
           role: 'member',
           income_kind: 'irregular',
           monthly_allowance: '3500000',
+          removed_at: '2026-12-09T10:00:00.000Z',
         },
       ],
       error: null,
@@ -450,7 +451,7 @@ describe('listMembers', () => {
         incomeKind: 'irregular',
         monthlyAllowance: 3500000n,
         expectedIncome: null,
-        removedAt: null,
+        removedAt: '2026-12-09T10:00:00.000Z',
       },
     ]);
   });

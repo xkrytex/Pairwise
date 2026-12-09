@@ -909,5 +909,71 @@ describe('App', () => {
     });
     expect(mocks.signOut).toHaveBeenCalledWith({ force: true });
     expect(screen.getByRole('button', { name: 'Masuk' })).toBeTruthy();
+
+    // Signing in again clears the removed notice on Login.
+    mocks.signIn.mockResolvedValueOnce({ ok: true });
+    mocks.getSession.mockResolvedValueOnce({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold.mockResolvedValueOnce(makeHousehold());
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'suami@example.com' },
+    });
+    fireEvent.change(screen.getByLabelText('Kata sandi'), {
+      target: { value: 'Password123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Masuk' }));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByText(
+          'Akunmu sudah dihapus dari rumah tangga ini. Hubungi admin kalau ini keliru.',
+        ),
+      ).toBeNull();
+    });
+  });
+
+  test('rejects cached household offline when current user has removedAt set', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-2', email: 'rina@example.com' } } },
+      error: null,
+    });
+    mocks.loadCachedHousehold.mockResolvedValue(
+      makeHousehold({
+        members: [
+          {
+            userId: 'user-1',
+            displayName: 'Suami',
+            role: 'admin',
+            incomeKind: 'fixed',
+            monthlyAllowance: null,
+            expectedIncome: 8_000_000n,
+            removedAt: null,
+          },
+          {
+            userId: 'user-2',
+            displayName: 'Rina',
+            role: 'member',
+            incomeKind: 'irregular',
+            monthlyAllowance: 1_500_000n,
+            expectedIncome: null,
+            removedAt: '2026-12-09T10:00:00.000Z',
+          },
+        ],
+      }),
+    );
+    mocks.loadHousehold.mockRejectedValue(new Error('offline'));
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Gagal memuat data rumah tangga. Periksa koneksi lalu coba lagi.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByRole('navigation', { name: 'Menu utama' })).toBeNull();
   });
 });

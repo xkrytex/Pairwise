@@ -229,7 +229,15 @@ describe('handleManageMembers', () => {
     ['undefined body', undefined],
     ['string body', 'create_member'],
     ['array body', []],
-    ['unknown action', { action: 'remove_member', householdId: HOUSEHOLD_ID }],
+    ['unknown action', { action: 'delete_member', householdId: HOUSEHOLD_ID }],
+    [
+      'remove_member missing userId',
+      { action: 'remove_member', householdId: HOUSEHOLD_ID },
+    ],
+    [
+      'remove_member non-UUID userId',
+      { action: 'remove_member', householdId: HOUSEHOLD_ID, userId: 'bad-id' },
+    ],
     [
       'non-UUID householdId',
       {
@@ -621,19 +629,38 @@ describe('handleManageMembers', () => {
     ).toEqual({ status: 403, body: { ok: false, code: 'NOT_ADMIN' } });
     expect(nonAdminDeps.removeMember).not.toHaveBeenCalled();
 
-    // Admin removing self -> 400 CANNOT_REMOVE_SELF before calling removeMember
+    // Admin removing self (even with uppercase UUID) -> 400 CANNOT_REMOVE_SELF before calling removeMember
     const selfDeps = createDeps();
     expect(
       await handleManageMembers(
         {
           action: 'remove_member',
           householdId: HOUSEHOLD_ID,
-          userId: CALLER_ID,
+          userId: CALLER_ID.toUpperCase(),
         },
         selfDeps,
       ),
     ).toEqual({ status: 400, body: { ok: false, code: 'CANNOT_REMOVE_SELF' } });
     expect(selfDeps.removeMember).not.toHaveBeenCalled();
+
+    // removeMember throwing unexpectedly returns 500 INTERNAL without ban or audit
+    const throwSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const throwingDeps = createDeps({
+      removeMember: vi.fn().mockRejectedValue(new Error('rpc timeout')),
+    });
+    expect(
+      await handleManageMembers(
+        {
+          action: 'remove_member',
+          householdId: HOUSEHOLD_ID,
+          userId: TARGET_USER_ID,
+        },
+        throwingDeps,
+      ),
+    ).toEqual({ status: 500, body: { ok: false, code: 'INTERNAL' } });
+    expect(throwSpy).toHaveBeenCalledTimes(1);
+    expect(throwingDeps.banAuthUser).not.toHaveBeenCalled();
+    expect(throwingDeps.writeAudit).not.toHaveBeenCalled();
 
     // removeMember error codes map to 403 / 409 / 500 and skip ban + audit
     for (const [errCode, status] of [

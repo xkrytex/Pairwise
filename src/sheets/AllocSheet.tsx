@@ -3,7 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { getAppDatabase } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import { normalizeCategoryName } from '../household/defaults';
-import type { Household } from '../household/household';
+import { activeMembers, type Household } from '../household/household';
 import { todayIn, type LocalDate } from '../lib/dates';
 import { formatRupiah, parseRupiah } from '../lib/money';
 import { incomeTotal, saveTarget } from '../lib/plan';
@@ -111,8 +111,9 @@ function resolveHoldingOwnerLabel(
   if (wallet.owner_user_id === currentUserId) {
     return 'kamu';
   }
+  const currentMembers = activeMembers(household.members);
   if (wallet.owner_user_id) {
-    const owner = household.members.find(
+    const owner = currentMembers.find(
       (m) => m.userId === wallet.owner_user_id,
     );
     const ownerName = owner?.displayName.trim();
@@ -120,13 +121,13 @@ function resolveHoldingOwnerLabel(
       return ownerName;
     }
   }
-  const otherMember = household.members.find(
+  const otherMember = currentMembers.find(
     (m) => m.userId !== currentUserId && m.displayName.trim().length > 0,
   );
   if (otherMember) {
     return otherMember.displayName.trim();
   }
-  return household.members.length <= 1 ? 'kamu' : 'pasangan';
+  return currentMembers.length <= 1 ? 'kamu' : 'pasangan';
 }
 
 export function AllocSheet(props: AllocSheetProps) {

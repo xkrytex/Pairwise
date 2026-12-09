@@ -31,6 +31,7 @@ import {
   useSheet,
   useToast,
 } from '../ui/primitives';
+import { openAllocSheet } from './AllocSheet';
 
 export type RecordSheetProps = {
   mode: 'new' | { edit: TransactionRow };
@@ -84,6 +85,39 @@ export function DeleteTxConfirm({
 
     try {
       const targetTx = await db.transactions.get(txId);
+      let toastMessage = 'Catatan dihapus.';
+
+      if (targetTx && targetTx.kind === 'income') {
+        const [childTransfers, savingsWallets] = await Promise.all([
+          db.transactions
+            .where('household_id')
+            .equals(targetTx.household_id)
+            .filter(
+              (row) =>
+                row.deleted_at === null &&
+                row.kind === 'transfer' &&
+                row.parent_id === txId &&
+                row.to_wallet_id !== null,
+            )
+            .toArray(),
+          db.wallets
+            .where('household_id')
+            .equals(targetTx.household_id)
+            .filter((w) => w.deleted_at === null && w.kind === 'savings')
+            .toArray(),
+        ]);
+        const savingsIds = new Set(savingsWallets.map((w) => w.id));
+        if (
+          childTransfers.some(
+            (row) =>
+              row.to_wallet_id !== null && savingsIds.has(row.to_wallet_id),
+          )
+        ) {
+          toastMessage =
+            'Catatan dihapus. Uang yang sudah disisihkan tetap di tabungan.';
+        }
+      }
+
       if (targetTx && targetTx.rule_id !== null) {
         await undoBillPayment(db, txId);
       } else {
@@ -93,7 +127,7 @@ export function DeleteTxConfirm({
       if (mountedRef.current) {
         onDeleted();
       }
-      say('Catatan dihapus.', {
+      say(toastMessage, {
         label: 'Batalkan',
         run: () => {
           void restoreTx(db, txId).catch((err) => {
@@ -551,7 +585,7 @@ export function RecordSheet({
         (c) => c.id === categoryIdToSave,
       );
 
-      await writeLocal(activeDb, 'transactions', {
+      const savedTx = await writeLocal(activeDb, 'transactions', {
         id: editTx?.id ?? crypto.randomUUID(),
         household_id: household.id,
         kind,
@@ -573,6 +607,21 @@ export function RecordSheet({
       }
 
       notifySyncWrite();
+
+      if (!isEdit && kind === 'income') {
+        if (mountedRef.current) {
+          openAllocSheet({
+            openSheet,
+            closeSheet: onClose,
+            incomeTxId: savedTx.id,
+            household,
+            currentUserId: userId,
+            db: activeDb,
+            today: currentToday,
+          });
+        }
+        return;
+      }
 
       let toastText: string;
       if (kind === 'expense' && selectedCategory) {
@@ -598,10 +647,8 @@ export function RecordSheet({
         toastText = isEdit
           ? `Catatan diubah. ${selectedCategory.name} periode ini ${formatRupiah(catTotal)} dari ${catCount} catatan.`
           : `${itemLabel} ${formatRupiah(parsedAmount)}. ${selectedCategory.name} periode ini ${formatRupiah(catTotal)} dari ${catCount} catatan.`;
-      } else if (isEdit) {
-        toastText = 'Catatan diubah.';
       } else {
-        toastText = `Uang masuk ${formatRupiah(parsedAmount)} tercatat.`;
+        toastText = 'Catatan diubah.';
       }
 
       if (mountedRef.current) {

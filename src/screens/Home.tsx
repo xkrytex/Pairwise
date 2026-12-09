@@ -34,6 +34,7 @@ import { formatRupiah } from '../lib/money';
 import { dayIndex, periodFor } from '../lib/period';
 import { billReminders, salaryReminder } from '../lib/reminders';
 import { usePlanData, type PlanRuleItem } from '../plan/usePlan';
+import { openAllocSheet } from '../sheets/AllocSheet';
 import { InstallSheet } from '../sheets/InstallSheet';
 import { PaySheet } from '../sheets/PaySheet';
 import { RecordSheet } from '../sheets/RecordSheet';
@@ -786,7 +787,16 @@ export function Home({
                   if (onOpenAlloc) {
                     onOpenAlloc(pendingIncome.tx.id, event.currentTarget);
                   } else {
-                    say('Pengisian ke tabungan hadir di pembaruan berikutnya.');
+                    openAllocSheet({
+                      openSheet,
+                      closeSheet,
+                      incomeTxId: pendingIncome.tx.id,
+                      household,
+                      currentUserId,
+                      db: activeDb,
+                      today: currentToday,
+                      opener: event.currentTarget,
+                    });
                   }
                 }}
               >

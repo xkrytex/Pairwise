@@ -505,7 +505,7 @@ describe('RecordSheet', () => {
     });
   });
 
-  test('defaults income wallet to holding wallet for irregular-income member and saves "Uang masuk Rp… tercatat."', async () => {
+  test('defaults income wallet to holding wallet for irregular-income member and opens AllocSheet after saving', async () => {
     await seedStandardHousehold(db);
 
     renderInsideProviders(
@@ -552,8 +552,24 @@ describe('RecordSheet', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Simpan' }));
 
     await waitFor(() => {
-      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(
+        within(screen.getByRole('dialog')).getByRole('heading', {
+          name: 'Sisihkan ke tabungan',
+        }),
+      ).toBeTruthy();
     });
+
+    const allocDialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(
+        within(allocDialog).getByText(
+          'Penghasilan usaha atau lepas Rp3.500.000 masuk ke penampung. Sisihkan 20% ke tabungan, sisanya tinggal di penampung untuk uang bulanan kamu.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(
+      within(allocDialog).getByRole('button', { name: 'Sisihkan Rp700.000' }),
+    ).toBeTruthy();
 
     const txs = await db.transactions.toArray();
     expect(txs).toHaveLength(1);
@@ -563,8 +579,15 @@ describe('RecordSheet', () => {
       wallet_id: 'w-hold',
       paid_by: PARTNER_ID,
     });
+
+    fireEvent.click(
+      within(allocDialog).getByRole('button', { name: 'Nanti saja' }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
     expect(screen.getByRole('status').textContent).toBe(
-      'Uang masuk Rp3.500.000 tercatat.',
+      'Uang masuk tercatat. Belum ada yang disisihkan. Pengingatnya ada di Beranda.',
     );
   });
 

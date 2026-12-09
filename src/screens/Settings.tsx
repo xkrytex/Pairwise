@@ -6,6 +6,7 @@ import { useNavigation } from '../app/navigation';
 import { getAppDatabase } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import {
+  activeMembers,
   updateHouseholdSetup,
   type Household,
   type HouseholdMember,
@@ -166,15 +167,15 @@ export function Settings({
     };
   }, [household.id, household.members, connection]);
 
-  const members = useMemo(
-    () =>
+  const members = useMemo(() => {
+    const source =
       refreshed &&
       refreshed.householdId === household.id &&
       refreshed.sourceMembers === household.members
         ? refreshed.members
-        : household.members,
-    [refreshed, household.id, household.members],
-  );
+        : household.members;
+    return activeMembers(source);
+  }, [refreshed, household.id, household.members]);
 
   const outboxCount = useLiveQuery(async () => {
     try {

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getAppDatabase } from '../auth/session';
 import type { AppDatabase } from '../db/database';
-import type { Household } from '../household/household';
+import { activeMembers, type Household } from '../household/household';
 import type { LocalDate } from '../lib/dates';
 import { debtRemaining } from '../lib/debts';
 import { isDailyWallet, sortWallets, walletBalance } from '../lib/ledger';
@@ -177,14 +177,15 @@ export function computeSavingsData(input: ComputeSavingsInput): SavingsData {
   const holdingWallets = sortWallets(
     activeWallets.filter((w) => w.kind === 'holding'),
   );
+  const activeHouseholdMembers = activeMembers(input.household.members);
   let holding: HoldingSummary | null = null;
   if (holdingWallets.length > 0) {
     const wallet = holdingWallets[0];
     const ownerMember =
       (wallet.owner_user_id !== null
-        ? input.household.members.find((m) => m.userId === wallet.owner_user_id)
+        ? activeHouseholdMembers.find((m) => m.userId === wallet.owner_user_id)
         : undefined) ??
-      input.household.members.find((m) => m.incomeKind === 'irregular');
+      activeHouseholdMembers.find((m) => m.incomeKind === 'irregular');
     if (ownerMember) {
       const balance = walletBalance(wallet, activeTxs);
       const monthlyAllowance = ownerMember.monthlyAllowance ?? 0n;

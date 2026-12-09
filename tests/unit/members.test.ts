@@ -7,6 +7,7 @@ import { describe, expect, test, vi } from 'vitest';
 import {
   createMember,
   listMembers,
+  removeMember,
   resetMemberPassword,
   type MemberSupabaseClient,
 } from '../../src/household/members';
@@ -429,7 +430,7 @@ describe('listMembers', () => {
 
     expect(from).toHaveBeenCalledWith('household_members');
     expect(select).toHaveBeenCalledWith(
-      'user_id, display_name, role, income_kind, monthly_allowance, expected_income',
+      'user_id, display_name, role, income_kind, monthly_allowance, expected_income, removed_at',
     );
     expect(eq).toHaveBeenCalledWith('household_id', 'hh-1');
     expect(members).toEqual([
@@ -440,6 +441,7 @@ describe('listMembers', () => {
         incomeKind: 'fixed',
         monthlyAllowance: null,
         expectedIncome: null,
+        removedAt: null,
       },
       {
         userId: 'user-2',
@@ -448,6 +450,7 @@ describe('listMembers', () => {
         incomeKind: 'irregular',
         monthlyAllowance: 3500000n,
         expectedIncome: null,
+        removedAt: null,
       },
     ]);
   });
@@ -464,5 +467,59 @@ describe('listMembers', () => {
     await expect(listMembers('hh-1', client)).rejects.toThrow(
       'permission denied',
     );
+  });
+});
+
+describe('removeMember', () => {
+  test('invokes manage-members with remove_member action and returns ok on 200', async () => {
+    const invoke = vi.fn().mockResolvedValue({
+      data: { ok: true },
+      error: null,
+    });
+    const client = makeMemberClient({ invoke });
+
+    const result = await removeMember('hh-1', 'user-2', client);
+    expect(result).toEqual({ ok: true });
+    expect(invoke).toHaveBeenCalledWith('manage-members', {
+      body: {
+        action: 'remove_member',
+        householdId: 'hh-1',
+        userId: 'user-2',
+      },
+    });
+  });
+
+  test.each([
+    [400, 'CANNOT_REMOVE_SELF', 'Kamu tidak bisa menghapus akunmu sendiri.'],
+    [409, 'LAST_ADMIN', 'Rumah tangga harus punya setidaknya satu admin.'],
+    [403, 'NOT_ADMIN', 'Hanya admin rumah tangga yang bisa mengelola anggota.'],
+    [403, 'NOT_IN_HOUSEHOLD', 'Orang ini bukan anggota rumah tangga Anda.'],
+  ] as const)(
+    'maps HTTP %s %s to exact Indonesian message',
+    async (status, code, expectedMessage) => {
+      const invoke = vi.fn().mockResolvedValue({
+        data: null,
+        error: makeHttpError(status, { ok: false, code }),
+      });
+      const client = makeMemberClient({ invoke });
+
+      expect(await removeMember('hh-1', 'user-2', client)).toEqual({
+        ok: false,
+        message: expectedMessage,
+      });
+    },
+  );
+
+  test('maps network failures to Menghapus anggota butuh internet.', async () => {
+    const invoke = vi.fn().mockResolvedValue({
+      data: null,
+      error: new FunctionsFetchError(new Error('Failed to fetch')),
+    });
+    const client = makeMemberClient({ invoke });
+
+    expect(await removeMember('hh-1', 'user-2', client)).toEqual({
+      ok: false,
+      message: 'Menghapus anggota butuh internet.',
+    });
   });
 });

@@ -23,11 +23,16 @@ const mocks = vi.hoisted(() => ({
   getAppDatabase: vi.fn(),
 }));
 
-vi.mock('../../src/household/household', () => ({
-  createHousehold: mocks.createHousehold,
-  updateHouseholdSetup: mocks.updateHouseholdSetup,
-  setMemberIncome: mocks.setMemberIncome,
-}));
+vi.mock('../../src/household/household', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../src/household/household')>();
+  return {
+    ...actual,
+    createHousehold: mocks.createHousehold,
+    updateHouseholdSetup: mocks.updateHouseholdSetup,
+    setMemberIncome: mocks.setMemberIncome,
+  };
+});
 
 vi.mock('../../src/lib/supabase', () => ({
   getSupabase: () => ({

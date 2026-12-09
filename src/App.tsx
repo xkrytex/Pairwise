@@ -7,6 +7,8 @@ import {
   type SessionUser,
 } from './auth/session';
 import {
+  isActiveMember,
+  isRemovedHousehold,
   loadCachedHousehold,
   loadHousehold,
   type Household,
@@ -135,9 +137,13 @@ function StandaloneFrame({
   );
 }
 
+const REMOVED_NOTICE_TEXT =
+  'Akunmu sudah dihapus dari rumah tangga ini. Hubungi admin kalau ini keliru.';
+
 export function App() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [removedNotice, setRemovedNotice] = useState<string | null>(null);
   const [householdState, setHouseholdState] = useState<HouseholdState>(
     INITIAL_HOUSEHOLD_STATE,
   );
@@ -213,7 +219,10 @@ export function App() {
           }
           if (
             cached &&
-            cached.members.some((member) => member.userId === targetUserId)
+            cached.members.some(
+              (member) =>
+                member.userId === targetUserId && isActiveMember(member),
+            )
           ) {
             hasCached = true;
             setHouseholdState({
@@ -232,6 +241,18 @@ export function App() {
         const loaded = await loadHousehold();
         remoteSucceeded = true;
         if (loadRequestRef.current !== requestId) {
+          return;
+        }
+        if (isRemovedHousehold(loaded)) {
+          setRemovedNotice(REMOVED_NOTICE_TEXT);
+          setHouseholdState(INITIAL_HOUSEHOLD_STATE);
+          setHouseholdLoading(false);
+          try {
+            await signOut({ force: true });
+          } catch {
+            // Even if remote signOut fails, clear local UI session so the removed user cannot stay signed in.
+          }
+          setUser(null);
           return;
         }
         setHouseholdState({
@@ -320,6 +341,7 @@ export function App() {
   }, []);
 
   const handleSignedIn = useCallback(() => {
+    setRemovedNotice(null);
     void getSupabase()
       .auth.getSession()
       .then(({ data, error }) => {
@@ -346,7 +368,7 @@ export function App() {
   if (!user) {
     return (
       <StandaloneFrame title="Masuk · Pairwise">
-        <Login onSignedIn={handleSignedIn} />
+        <Login onSignedIn={handleSignedIn} notice={removedNotice} />
       </StandaloneFrame>
     );
   }

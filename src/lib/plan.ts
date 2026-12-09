@@ -31,7 +31,7 @@ export type CatStatus = {
 
 export type IncomeMember = Pick<
   HouseholdMember,
-  'incomeKind' | 'monthlyAllowance'
+  'incomeKind' | 'monthlyAllowance' | 'removedAt'
 > & {
   expectedIncome?: bigint | null;
 };
@@ -137,6 +137,9 @@ export function catStatus(
 export function incomeTotal(members: ReadonlyArray<IncomeMember>): bigint {
   let total = 0n;
   for (const member of members) {
+    if (member.removedAt !== undefined && member.removedAt !== null) {
+      continue;
+    }
     if (member.incomeKind === 'fixed') {
       total += member.expectedIncome ?? 0n;
     } else {

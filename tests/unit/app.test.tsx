@@ -44,13 +44,18 @@ vi.mock('../../src/lib/supabase', () => ({
   }),
 }));
 
-vi.mock('../../src/household/household', () => ({
-  loadHousehold: mocks.loadHousehold,
-  loadCachedHousehold: mocks.loadCachedHousehold,
-  createHousehold: mocks.createHousehold,
-  updateHouseholdSetup: mocks.updateHouseholdSetup,
-  setMemberIncome: mocks.setMemberIncome,
-}));
+vi.mock('../../src/household/household', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../../src/household/household')>();
+  return {
+    ...actual,
+    loadHousehold: mocks.loadHousehold,
+    loadCachedHousehold: mocks.loadCachedHousehold,
+    createHousehold: mocks.createHousehold,
+    updateHouseholdSetup: mocks.updateHouseholdSetup,
+    setMemberIncome: mocks.setMemberIncome,
+  };
+});
 
 vi.mock('../../src/household/members', () => ({
   createMember: mocks.createMember,
@@ -884,5 +889,25 @@ describe('App', () => {
       ).toBeTruthy();
     });
     expect(screen.queryByText('Keluarga Orang Lain')).toBeNull();
+  });
+
+  test('signs out and shows removed notice on Login when loadHousehold returns { kind: removed }', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-2', email: 'rina@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold.mockResolvedValueOnce({ kind: 'removed' });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Akunmu sudah dihapus dari rumah tangga ini. Hubungi admin kalau ini keliru.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(mocks.signOut).toHaveBeenCalledWith({ force: true });
+    expect(screen.getByRole('button', { name: 'Masuk' })).toBeTruthy();
   });
 });

@@ -2,8 +2,10 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createDatabase, type AppDatabase } from '../../src/db/database';
 import {
+  activeMembers,
   createHousehold,
   DEFAULT_HOUSEHOLD_SETTINGS,
+  isRemovedHousehold,
   loadCachedHousehold,
   loadHousehold,
   parseHouseholdSettings,
@@ -11,6 +13,7 @@ import {
   updateHouseholdSetup,
   type HouseholdSupabaseClient,
 } from '../../src/household/household';
+import { incomeTotal } from '../../src/lib/plan';
 
 type TableMockMap = {
   membership?: { data: unknown; error: { message: string } | null };
@@ -169,6 +172,7 @@ describe('loadHousehold', () => {
           incomeKind: 'fixed',
           monthlyAllowance: null,
           expectedIncome: null,
+          removedAt: null,
         },
         {
           userId: 'user-2',
@@ -177,6 +181,7 @@ describe('loadHousehold', () => {
           incomeKind: 'fixed',
           monthlyAllowance: null,
           expectedIncome: null,
+          removedAt: null,
         },
       ],
     });
@@ -231,28 +236,34 @@ describe('loadHousehold', () => {
     });
 
     const loaded = await loadHousehold(client, db);
-    expect(loaded?.settings).toEqual({
+    expect(loaded && !isRemovedHousehold(loaded)).toBe(true);
+    if (!loaded || isRemovedHousehold(loaded)) {
+      return;
+    }
+    expect(loaded.settings).toEqual({
       setupDone: true,
       savePct: 30,
       windfallPct: 50,
       periodMode: 'payday',
       leftoverAction: 'save',
     });
-    expect(loaded?.members[0]).toEqual({
+    expect(loaded.members[0]).toEqual({
       userId: 'user-1',
       displayName: 'Suami',
       role: 'admin',
       incomeKind: 'fixed',
       monthlyAllowance: null,
       expectedIncome: 8000000n,
+      removedAt: null,
     });
-    expect(loaded?.members[1]).toEqual({
+    expect(loaded.members[1]).toEqual({
       userId: 'user-2',
       displayName: 'Rina',
       role: 'member',
       incomeKind: 'irregular',
       monthlyAllowance: 5000000n,
       expectedIncome: null,
+      removedAt: null,
     });
 
     const rawCached = await db.meta.get('household');
@@ -335,6 +346,7 @@ describe('loadCachedHousehold', () => {
           incomeKind: 'irregular',
           monthlyAllowance: 4500000n,
           expectedIncome: null,
+          removedAt: null,
         },
       ],
     });
@@ -625,6 +637,7 @@ describe('setMemberIncome', () => {
         incomeKind: 'fixed',
         monthlyAllowance: null,
         expectedIncome: 8000000n,
+        removedAt: null,
       },
       {
         userId: 'user-2',
@@ -633,6 +646,7 @@ describe('setMemberIncome', () => {
         incomeKind: 'irregular',
         monthlyAllowance: 1500000n,
         expectedIncome: null,
+        removedAt: null,
       },
     ]);
   });
@@ -683,5 +697,89 @@ describe('setMemberIncome', () => {
 
     const cached = await loadCachedHousehold(db);
     expect(cached?.members[0].expectedIncome).toBe(5000000n);
+  });
+
+  test('loadHousehold returns { kind: removed } when caller membership has removed_at', async () => {
+    const client = makeHouseholdClient({
+      user: { id: 'user-2' },
+      tables: {
+        membership: {
+          data: {
+            household_id: 'hh-1',
+            role: 'member',
+            removed_at: '2026-12-09T10:00:00.000Z',
+          },
+          error: null,
+        },
+      },
+    });
+
+    const result = await loadHousehold(client);
+    expect(result).toEqual({ kind: 'removed' });
+    expect(isRemovedHousehold(result)).toBe(true);
+  });
+
+  test('loadHousehold preserves removedAt on members and activeMembers/incomeTotal exclude removed members', async () => {
+    const db = makeTestDb();
+    const client = makeHouseholdClient({
+      user: { id: 'user-1' },
+      tables: {
+        membership: {
+          data: { household_id: 'hh-1', role: 'admin', removed_at: null },
+          error: null,
+        },
+        household: {
+          data: {
+            id: 'hh-1',
+            name: 'Keluarga Harmoni',
+            payday: 25,
+            timezone: 'Asia/Jakarta',
+            settings: DEFAULT_HOUSEHOLD_SETTINGS,
+          },
+          error: null,
+        },
+        members: {
+          data: [
+            {
+              user_id: 'user-1',
+              display_name: 'Suami',
+              role: 'admin',
+              income_kind: 'fixed',
+              monthly_allowance: null,
+              expected_income: '8000000',
+              removed_at: null,
+            },
+            {
+              user_id: 'user-2',
+              display_name: 'Istri',
+              role: 'member',
+              income_kind: 'irregular',
+              monthly_allowance: '1500000',
+              expected_income: null,
+              removed_at: '2026-12-09T10:00:00.000Z',
+            },
+          ],
+          error: null,
+        },
+      },
+    });
+
+    const loaded = await loadHousehold(client, db);
+    expect(loaded).not.toBeNull();
+    expect(isRemovedHousehold(loaded)).toBe(false);
+    if (!loaded || isRemovedHousehold(loaded)) {
+      return;
+    }
+
+    expect(loaded.members).toHaveLength(2);
+    expect(loaded.members[0].removedAt).toBeNull();
+    expect(loaded.members[1].removedAt).toBe('2026-12-09T10:00:00.000Z');
+    expect(activeMembers(loaded.members).map((m) => m.userId)).toEqual([
+      'user-1',
+    ]);
+    expect(incomeTotal(loaded.members)).toBe(8_000_000n);
+
+    const cached = await loadCachedHousehold(db);
+    expect(cached?.members[1].removedAt).toBe('2026-12-09T10:00:00.000Z');
   });
 });

@@ -18,6 +18,8 @@ function createDeps(overrides: Partial<ManageMembersDeps> = {}) {
     deleteAuthUser: vi.fn().mockResolvedValue(undefined),
     addMember: vi.fn().mockResolvedValue({ ok: true }),
     updatePassword: vi.fn().mockResolvedValue({ ok: true }),
+    removeMember: vi.fn().mockResolvedValue({ ok: true }),
+    banAuthUser: vi.fn().mockResolvedValue(undefined),
     writeAudit: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
@@ -32,6 +34,8 @@ function expectNoDependencyCalls(deps: ManageMembersDeps): void {
   expect(deps.deleteAuthUser).not.toHaveBeenCalled();
   expect(deps.addMember).not.toHaveBeenCalled();
   expect(deps.updatePassword).not.toHaveBeenCalled();
+  expect(deps.removeMember).not.toHaveBeenCalled();
+  expect(deps.banAuthUser).not.toHaveBeenCalled();
   expect(deps.writeAudit).not.toHaveBeenCalled();
 }
 
@@ -556,5 +560,127 @@ describe('handleManageMembers', () => {
     expect(loggedText).not.toContain(secretPassword);
     expect(loggedText).not.toContain('baru@contoh.test');
     expect(loggedText).not.toContain('Nama Rahasia');
+  });
+
+  test('remove_member enforces check order: NOT_ADMIN -> CANNOT_REMOVE_SELF -> removeMember -> banAuthUser -> audit', async () => {
+    const callOrder: string[] = [];
+    const deps = createDeps({
+      isAdmin: vi.fn(async () => {
+        callOrder.push('isAdmin');
+        return true;
+      }),
+      removeMember: vi.fn(async () => {
+        callOrder.push('removeMember');
+        return { ok: true as const };
+      }),
+      banAuthUser: vi.fn(async () => {
+        callOrder.push('banAuthUser');
+      }),
+      writeAudit: vi.fn(async () => {
+        callOrder.push('writeAudit');
+      }),
+    });
+
+    const okResult = await handleManageMembers(
+      {
+        action: 'remove_member',
+        householdId: HOUSEHOLD_ID,
+        userId: TARGET_USER_ID,
+      },
+      deps,
+    );
+
+    expect(okResult).toEqual({ status: 200, body: { ok: true } });
+    expect(callOrder).toEqual([
+      'isAdmin',
+      'removeMember',
+      'banAuthUser',
+      'writeAudit',
+    ]);
+    expect(deps.removeMember).toHaveBeenCalledWith(HOUSEHOLD_ID, TARGET_USER_ID);
+    expect(deps.banAuthUser).toHaveBeenCalledWith(TARGET_USER_ID);
+    expect(deps.writeAudit).toHaveBeenCalledWith({
+      householdId: HOUSEHOLD_ID,
+      action: 'member_removed',
+      userId: TARGET_USER_ID,
+    });
+
+    // Non-admin rejected before CANNOT_REMOVE_SELF
+    const nonAdminDeps = createDeps({
+      isAdmin: vi.fn().mockResolvedValue(false),
+    });
+    expect(
+      await handleManageMembers(
+        {
+          action: 'remove_member',
+          householdId: HOUSEHOLD_ID,
+          userId: CALLER_ID,
+        },
+        nonAdminDeps,
+      ),
+    ).toEqual({ status: 403, body: { ok: false, code: 'NOT_ADMIN' } });
+    expect(nonAdminDeps.removeMember).not.toHaveBeenCalled();
+
+    // Admin removing self -> 400 CANNOT_REMOVE_SELF before calling removeMember
+    const selfDeps = createDeps();
+    expect(
+      await handleManageMembers(
+        {
+          action: 'remove_member',
+          householdId: HOUSEHOLD_ID,
+          userId: CALLER_ID,
+        },
+        selfDeps,
+      ),
+    ).toEqual({ status: 400, body: { ok: false, code: 'CANNOT_REMOVE_SELF' } });
+    expect(selfDeps.removeMember).not.toHaveBeenCalled();
+
+    // removeMember error codes map to 403 / 409 / 500 and skip ban + audit
+    for (const [errCode, status] of [
+      ['NOT_IN_HOUSEHOLD', 403],
+      ['LAST_ADMIN', 409],
+      ['INTERNAL', 500],
+    ] as const) {
+      const errDeps = createDeps({
+        removeMember: vi.fn().mockResolvedValue({ error: errCode }),
+      });
+      expect(
+        await handleManageMembers(
+          {
+            action: 'remove_member',
+            householdId: HOUSEHOLD_ID,
+            userId: TARGET_USER_ID,
+          },
+          errDeps,
+        ),
+      ).toEqual({ status, body: { ok: false, code: errCode } });
+      expect(errDeps.banAuthUser).not.toHaveBeenCalled();
+      expect(errDeps.writeAudit).not.toHaveBeenCalled();
+    }
+  });
+
+  test('remove_member still returns 200 and writes audit when banAuthUser throws', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const deps = createDeps({
+      banAuthUser: vi.fn().mockRejectedValue(new Error('auth service timeout')),
+    });
+
+    const result = await handleManageMembers(
+      {
+        action: 'remove_member',
+        householdId: HOUSEHOLD_ID,
+        userId: TARGET_USER_ID,
+      },
+      deps,
+    );
+
+    expect(result).toEqual({ status: 200, body: { ok: true } });
+    expect(errorSpy).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(TARGET_USER_ID);
+    expect(deps.writeAudit).toHaveBeenCalledWith({
+      householdId: HOUSEHOLD_ID,
+      action: 'member_removed',
+      userId: TARGET_USER_ID,
+    });
   });
 });

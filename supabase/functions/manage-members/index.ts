@@ -176,6 +176,7 @@ function createDeps(
         .select('user_id')
         .eq('household_id', householdId)
         .eq('user_id', userId)
+        .is('removed_at', null)
         .maybeSingle();
       if (error) {
         throw new Error(error.message);
@@ -225,6 +226,31 @@ function createDeps(
         return { error: mapUpdatePasswordError(error as AuthAdminError) };
       }
       return { ok: true as const };
+    },
+    async removeMember(householdId: string, userId: string) {
+      const { error } = await adminClient.rpc('remove_member', {
+        p_household_id: householdId,
+        p_user_id: userId,
+      });
+      if (error) {
+        const msg = error.message ?? '';
+        if (msg.includes('NOT_IN_HOUSEHOLD')) {
+          return { error: 'NOT_IN_HOUSEHOLD' as const };
+        }
+        if (msg.includes('LAST_ADMIN')) {
+          return { error: 'LAST_ADMIN' as const };
+        }
+        return { error: 'INTERNAL' as const };
+      }
+      return { ok: true as const };
+    },
+    async banAuthUser(userId: string): Promise<void> {
+      const { error } = await adminClient.auth.admin.updateUserById(userId, {
+        ban_duration: '876000h',
+      });
+      if (error) {
+        throw new Error(error.message);
+      }
     },
     async writeAudit(entry: AuditEntry): Promise<void> {
       const { error } = await adminClient.from('audit_log').insert({

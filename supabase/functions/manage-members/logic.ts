@@ -5,6 +5,8 @@ export type ManageMembersErrorCode =
   | 'NOT_ADMIN'
   | 'NOT_IN_HOUSEHOLD'
   | 'EMAIL_TAKEN'
+  | 'CANNOT_REMOVE_SELF'
+  | 'LAST_ADMIN'
   | 'INTERNAL';
 
 export type ManageMembersResponse =
@@ -19,7 +21,7 @@ export type ManageMembersResult = {
 
 export type AuditEntry = {
   householdId: string;
-  action: 'member_added' | 'password_reset';
+  action: 'member_added' | 'password_reset' | 'member_removed';
   userId: string;
   displayName?: string;
 };
@@ -44,6 +46,13 @@ export type ManageMembersDeps = {
     userId: string,
     password: string,
   ): Promise<{ ok: true } | { error: 'WEAK_PASSWORD' | 'INTERNAL' }>;
+  removeMember(
+    householdId: string,
+    userId: string,
+  ): Promise<
+    { ok: true } | { error: 'NOT_IN_HOUSEHOLD' | 'LAST_ADMIN' | 'INTERNAL' }
+  >;
+  banAuthUser(userId: string): Promise<void>;
   writeAudit(entry: AuditEntry): Promise<void>;
 };
 
@@ -62,7 +71,16 @@ type ValidatedResetInput = {
   password: string;
 };
 
-type ValidatedInput = ValidatedCreateInput | ValidatedResetInput;
+type ValidatedRemoveInput = {
+  action: 'remove_member';
+  householdId: string;
+  userId: string;
+};
+
+type ValidatedInput =
+  | ValidatedCreateInput
+  | ValidatedResetInput
+  | ValidatedRemoveInput;
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -153,6 +171,21 @@ function validateInput(
         householdId,
         userId,
         password: input.password,
+      },
+    };
+  }
+
+  if (action === 'remove_member') {
+    const userId = input.userId;
+    if (!isUuid(userId)) {
+      return { ok: false, error: fail(400, 'BAD_REQUEST') };
+    }
+    return {
+      ok: true,
+      data: {
+        action: 'remove_member',
+        householdId,
+        userId,
       },
     };
   }
@@ -325,9 +358,61 @@ async function executeResetPassword(
   return { status: 200, body: { ok: true } };
 }
 
+async function executeRemoveMember(
+  input: ValidatedRemoveInput,
+  deps: ManageMembersDeps,
+): Promise<ManageMembersResult> {
+  const adminCheck = await checkIsAdmin(deps, input.householdId);
+  if (!adminCheck.ok) {
+    return fail(500, 'INTERNAL');
+  }
+  if (!adminCheck.value) {
+    return fail(403, 'NOT_ADMIN');
+  }
+
+  if (input.userId === deps.callerId) {
+    return fail(400, 'CANNOT_REMOVE_SELF');
+  }
+
+  let removed:
+    | { ok: true }
+    | { error: 'NOT_IN_HOUSEHOLD' | 'LAST_ADMIN' | 'INTERNAL' };
+  try {
+    removed = await deps.removeMember(input.householdId, input.userId);
+  } catch {
+    console.error('Unexpected error during removeMember');
+    return fail(500, 'INTERNAL');
+  }
+
+  if ('error' in removed) {
+    if (removed.error === 'NOT_IN_HOUSEHOLD') {
+      return fail(403, 'NOT_IN_HOUSEHOLD');
+    }
+    if (removed.error === 'LAST_ADMIN') {
+      return fail(409, 'LAST_ADMIN');
+    }
+    return fail(500, 'INTERNAL');
+  }
+
+  try {
+    await deps.banAuthUser(input.userId);
+  } catch {
+    // RLS already closed access when removed_at was set; log without PII and finish.
+    console.error('Failed to ban removed auth user');
+  }
+
+  await safeWriteAudit(deps, {
+    householdId: input.householdId,
+    action: 'member_removed',
+    userId: input.userId,
+  });
+
+  return { status: 200, body: { ok: true } };
+}
+
 /**
- * Validates and executes member management actions (`create_member` or `reset_password`)
- * against injected Supabase client capabilities.
+ * Validates and executes member management actions (`create_member`, `reset_password`,
+ * or `remove_member`) against injected Supabase client capabilities.
  */
 export async function handleManageMembers(
   input: unknown,
@@ -344,6 +429,10 @@ export async function handleManageMembers(
 
   if (validated.data.action === 'create_member') {
     return executeCreateMember(validated.data, deps);
+  }
+
+  if (validated.data.action === 'remove_member') {
+    return executeRemoveMember(validated.data, deps);
   }
 
   return executeResetPassword(validated.data, deps);

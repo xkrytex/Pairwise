@@ -17,6 +17,7 @@ import {
 
 export type LoginProps = {
   onSignedIn?: () => Promise<void> | void;
+  notice?: string | null;
 };
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -65,7 +66,7 @@ function toPlainSignInError(err: unknown): {
   };
 }
 
-export function Login({ onSignedIn }: LoginProps) {
+export function Login({ onSignedIn, notice }: LoginProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -153,6 +154,11 @@ export function Login({ onSignedIn }: LoginProps) {
         </p>
       </Hero>
       <div className="pad">
+        {notice ? (
+          <div className="section notice red" role="alert">
+            <p className="plain">{notice}</p>
+          </div>
+        ) : null}
         <form
           id="lform"
           className="section"

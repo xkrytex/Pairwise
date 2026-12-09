@@ -30,6 +30,7 @@ export type HouseholdMember = {
   incomeKind: IncomeKind;
   monthlyAllowance: bigint | null;
   expectedIncome: bigint | null;
+  removedAt?: string | null;
 };
 
 export type Household = {
@@ -41,6 +42,30 @@ export type Household = {
   settings: HouseholdSettings;
   members: HouseholdMember[];
 };
+
+export type RemovedHousehold = {
+  kind: 'removed';
+};
+
+export type LoadHouseholdResult = Household | RemovedHousehold | null;
+
+export function isRemovedHousehold(
+  value: LoadHouseholdResult,
+): value is RemovedHousehold {
+  return value !== null && 'kind' in value && value.kind === 'removed';
+}
+
+export function isActiveMember(
+  member: Pick<HouseholdMember, 'removedAt'>,
+): boolean {
+  return (member.removedAt ?? null) === null;
+}
+
+export function activeMembers<T extends Pick<HouseholdMember, 'removedAt'>>(
+  members: readonly T[],
+): T[] {
+  return members.filter(isActiveMember);
+}
 
 export type HouseholdSupabaseClient = Pick<
   SupabaseClient,
@@ -73,6 +98,7 @@ export type SetMemberIncomeArgs = {
 type MembershipRow = {
   household_id: string;
   role: string;
+  removed_at?: string | null;
 };
 
 type HouseholdRow = {
@@ -91,6 +117,7 @@ type CachedHouseholdMember = {
   // Money fields are stored as decimal strings because IndexedDB structured cloning may drop bigint.
   monthlyAllowance: string | null;
   expectedIncome: string | null;
+  removedAt: string | null;
 };
 
 type CachedHousehold = {
@@ -173,6 +200,7 @@ export function mapHouseholdMemberRow(
     incomeKind: toIncomeKind(row.income_kind),
     monthlyAllowance: parseOptionalAmount(row.monthly_allowance),
     expectedIncome: parseOptionalAmount(row.expected_income),
+    removedAt: row.removed_at ?? null,
   };
 }
 
@@ -214,6 +242,7 @@ async function cacheHousehold(
         member.expectedIncome === null
           ? null
           : member.expectedIncome.toString(),
+      removedAt: member.removedAt ?? null,
     })),
   };
 
@@ -250,7 +279,7 @@ async function getCurrentUserId(
 export async function loadHousehold(
   client: HouseholdSupabaseClient = getSupabase(),
   db?: AppDatabase,
-): Promise<Household | null> {
+): Promise<LoadHouseholdResult> {
   const userId = await getCurrentUserId(client);
   if (!userId) {
     return null;
@@ -258,7 +287,7 @@ export async function loadHousehold(
 
   const { data: membershipData, error: memberError } = await client
     .from('household_members')
-    .select('household_id, role')
+    .select('household_id, role, removed_at')
     .eq('user_id', userId)
     .maybeSingle();
 
@@ -268,6 +297,9 @@ export async function loadHousehold(
   const membership = membershipData as MembershipRow | null;
   if (!membership) {
     return null;
+  }
+  if (membership.removed_at !== null && membership.removed_at !== undefined) {
+    return { kind: 'removed' };
   }
 
   const [householdRes, membersRes] = await Promise.all([
@@ -279,7 +311,7 @@ export async function loadHousehold(
     client
       .from('household_members')
       .select(
-        'user_id, display_name, role, income_kind, monthly_allowance, expected_income',
+        'user_id, display_name, role, income_kind, monthly_allowance, expected_income, removed_at',
       )
       .eq('household_id', membership.household_id),
   ]);
@@ -359,6 +391,7 @@ export async function loadCachedHousehold(
         incomeKind: toIncomeKind(item.incomeKind),
         monthlyAllowance: parseOptionalAmount(item.monthlyAllowance),
         expectedIncome: parseOptionalAmount(item.expectedIncome),
+        removedAt: typeof item.removedAt === 'string' ? item.removedAt : null,
       });
     }
 

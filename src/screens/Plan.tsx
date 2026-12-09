@@ -3,6 +3,7 @@ import { useNavigation } from '../app/navigation';
 import { getAppDatabase } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import {
+  activeMembers,
   updateHouseholdSetup,
   type Household,
   type HouseholdMember,
@@ -334,7 +335,7 @@ export function Plan({
         <div className="section">
           <h2>Uang masuk</h2>
           <Card>
-            {household.members.map((member) => {
+            {activeMembers(household.members).map((member) => {
               const isMe = member.userId === currentUserId;
               const displayName =
                 member.displayName.trim() || (isMe ? 'Kamu' : 'Anggota');

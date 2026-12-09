@@ -4,6 +4,7 @@ import { getAppDatabase, notifySyncWrite } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import { normalizeCategoryName, seedCategories } from '../household/defaults';
 import {
+  activeMembers,
   setMemberIncome,
   updateHouseholdSetup,
   type Household,
@@ -475,12 +476,13 @@ export function Setup({
     if (currentUserId) {
       return currentUserId;
     }
-    const adminMember = household.members.find((m) => m.role === 'admin');
+    const active = activeMembers(household.members);
+    const adminMember = active.find((m) => m.role === 'admin');
     if (adminMember?.userId) {
       return adminMember.userId;
     }
-    if (household.members[0]?.userId) {
-      return household.members[0].userId;
+    if (active[0]?.userId) {
+      return active[0].userId;
     }
     const sessionRes = await client.auth.getSession();
     return sessionRes.data.session?.user.id ?? '';
@@ -514,9 +516,10 @@ export function Setup({
 
       const client = clientProp ?? getSupabase();
       const userId = await resolveUserId(client);
+      const active = activeMembers(household.members);
       const adminMember =
-        household.members.find((m) => m.userId === userId) ??
-        household.members.find((m) => m.role === 'admin');
+        active.find((m) => m.userId === userId) ??
+        active.find((m) => m.role === 'admin');
       const adminName = adminMember?.displayName.trim() || 'Kamu';
 
       // 1. Wallets + default categories

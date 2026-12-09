@@ -31,11 +31,17 @@ type ManageMembersRequestBody =
       householdId: string;
       userId: string;
       password: string;
+    }
+  | {
+      action: 'remove_member';
+      householdId: string;
+      userId: string;
     };
 
 const MIN_PASSWORD_LENGTH = 8;
 const GENERIC_ERROR_MESSAGE = 'Gagal menyimpan. Coba lagi beberapa saat lagi.';
 const OFFLINE_ERROR_MESSAGE = 'Belum tersambung ke internet.';
+const REMOVE_OFFLINE_ERROR_MESSAGE = 'Menghapus anggota butuh internet.';
 const FUNCTION_NOT_FOUND_MESSAGE =
   'Fitur kelola anggota belum dipasang di Supabase. Lihat panduan penyiapan.';
 const WEAK_PASSWORD_MESSAGE = 'Kata sandi minimal 8 karakter.';
@@ -45,6 +51,8 @@ const MEMBER_ERROR_MESSAGES: Record<string, string> = {
   EMAIL_TAKEN: 'Email ini sudah dipakai akun lain. Pakai email lain.',
   WEAK_PASSWORD: WEAK_PASSWORD_MESSAGE,
   NOT_IN_HOUSEHOLD: 'Orang ini bukan anggota rumah tangga Anda.',
+  CANNOT_REMOVE_SELF: 'Kamu tidak bisa menghapus akunmu sendiri.',
+  LAST_ADMIN: 'Rumah tangga harus punya setidaknya satu admin.',
   UNAUTHENTICATED: 'Sesi Anda berakhir. Silakan masuk lagi.',
   BAD_REQUEST: 'Data belum lengkap. Periksa nama, email, dan kata sandi.',
   INTERNAL: GENERIC_ERROR_MESSAGE,
@@ -58,7 +66,10 @@ function mapMemberErrorCode(code: string): string {
   return MEMBER_ERROR_MESSAGES[code] ?? GENERIC_ERROR_MESSAGE;
 }
 
-async function mapInvokeError(error: unknown): Promise<string> {
+async function mapInvokeError(
+  error: unknown,
+  offlineMessage = OFFLINE_ERROR_MESSAGE,
+): Promise<string> {
   if (error instanceof FunctionsHttpError) {
     const context = error.context as
       | { status?: unknown; json?: () => Promise<unknown> }
@@ -84,7 +95,7 @@ async function mapInvokeError(error: unknown): Promise<string> {
   }
 
   if (error instanceof FunctionsFetchError) {
-    return OFFLINE_ERROR_MESSAGE;
+    return offlineMessage;
   }
 
   if (error instanceof FunctionsRelayError) {
@@ -92,7 +103,7 @@ async function mapInvokeError(error: unknown): Promise<string> {
   }
 
   if (isNetworkError(error, extractErrorMessage(error))) {
-    return OFFLINE_ERROR_MESSAGE;
+    return offlineMessage;
   }
 
   return GENERIC_ERROR_MESSAGE;
@@ -101,6 +112,7 @@ async function mapInvokeError(error: unknown): Promise<string> {
 async function invokeManageMembers(
   client: MemberSupabaseClient,
   body: ManageMembersRequestBody,
+  offlineMessage = OFFLINE_ERROR_MESSAGE,
 ): Promise<
   { ok: true; data: Record<string, unknown> } | { ok: false; message: string }
 > {
@@ -110,7 +122,10 @@ async function invokeManageMembers(
     });
 
     if (error) {
-      return { ok: false, message: await mapInvokeError(error) };
+      return {
+        ok: false,
+        message: await mapInvokeError(error, offlineMessage),
+      };
     }
 
     if (!isPlainObject(data)) {
@@ -131,7 +146,10 @@ async function invokeManageMembers(
 
     return { ok: true, data };
   } catch (err) {
-    return { ok: false, message: await mapInvokeError(err) };
+    return {
+      ok: false,
+      message: await mapInvokeError(err, offlineMessage),
+    };
   }
 }
 
@@ -189,6 +207,28 @@ export async function resetMemberPassword(
   return { ok: true };
 }
 
+export async function removeMember(
+  householdId: string,
+  userId: string,
+  client: MemberSupabaseClient = getSupabase(),
+): Promise<MemberResult> {
+  const res = await invokeManageMembers(
+    client,
+    {
+      action: 'remove_member',
+      householdId,
+      userId,
+    },
+    REMOVE_OFFLINE_ERROR_MESSAGE,
+  );
+
+  if (!res.ok) {
+    return res;
+  }
+
+  return { ok: true };
+}
+
 export async function listMembers(
   householdId: string,
   client: MemberSupabaseClient = getSupabase(),
@@ -196,7 +236,7 @@ export async function listMembers(
   const { data, error } = await client
     .from('household_members')
     .select(
-      'user_id, display_name, role, income_kind, monthly_allowance, expected_income',
+      'user_id, display_name, role, income_kind, monthly_allowance, expected_income, removed_at',
     )
     .eq('household_id', householdId);
 

@@ -15,6 +15,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource/golos-text": "^5.3.1",
     "@supabase/supabase-js": "^2.120.0",
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",

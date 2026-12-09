@@ -2,10 +2,54 @@
 <html lang="id">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta
+      name="theme-color"
+      content="#3D1E5E"
+      media="(prefers-color-scheme: light)"
+    />
+    <meta
+      name="theme-color"
+      content="#241638"
+      media="(prefers-color-scheme: dark)"
+    />
     <link rel="apple-touch-icon" href="icons/icon-192.png" />
-    <title>Keuangan Rumah Tangga</title>
+    <title>Pairwise</title>
+    <script>
+      // Duplicated before main JS bundle so theme applies before first paint without flash.
+      (function () {
+        var pref = 'auto';
+        try {
+          var saved = localStorage.getItem('pairwise.theme');
+          if (saved === 'light' || saved === 'dark' || saved === 'auto') {
+            pref = saved;
+          }
+        } catch (e) {}
+        var dark =
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches;
+        var theme =
+          pref === 'light' || pref === 'dark'
+            ? pref
+            : dark
+              ? 'dark'
+              : 'light';
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+        if (pref === 'light' || pref === 'dark') {
+          var color = theme === 'dark' ? '#241638' : '#3D1E5E';
+          var metas = document.querySelectorAll('meta[name="theme-color"]');
+          for (var i = 0; i < metas.length; i++) {
+            metas[i].removeAttribute('media');
+            metas[i].setAttribute('content', color);
+          }
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

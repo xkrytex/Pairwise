@@ -9,14 +9,14 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
-        name: 'Keuangan Rumah',
-        short_name: 'Keuangan Rumah',
+        name: 'Pairwise',
+        short_name: 'Pairwise',
         lang: 'id',
         display: 'standalone',
         start_url: '.',
         scope: '.',
-        theme_color: '#1e293b',
-        background_color: '#ffffff',
+        theme_color: '#3D1E5E',
+        background_color: '#F6F5F8',
         icons: [
           {
             src: 'icons/icon-192.png',

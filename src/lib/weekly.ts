@@ -115,7 +115,11 @@ export function weeklySummary(args: {
 
   const bills: Array<{ rule: RecurringRuleRow; due: LocalDate }> = [];
   for (const rule of rules) {
-    if (rule.deleted_at !== null || paidRuleIds.has(rule.id)) {
+    if (
+      rule.deleted_at !== null ||
+      paidRuleIds.has(rule.id) ||
+      (rule.remaining_count !== null && rule.remaining_count <= 0)
+    ) {
       continue;
     }
     const due = billDueDate(rule.day_of_month, period);

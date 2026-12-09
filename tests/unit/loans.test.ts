@@ -100,6 +100,46 @@ describe('loanInfo', () => {
       costPct: null,
     });
   });
+
+  it('handles partial or anomalous loan fields without NaN or Infinity', () => {
+    const onlyPrincipal = makeRule('r-one', {
+      loan_principal: '16000000',
+      loan_total_count: null,
+    });
+    expect(loanInfo(onlyPrincipal, false, today).known).toBe(false);
+
+    const totalBelowPrincipal = makeRule('r-low', {
+      amount: '400000',
+      remaining_count: 5,
+      loan_principal: '5000000',
+      loan_total_count: 10,
+    });
+    const lowInfo = loanInfo(totalBelowPrincipal, false, today);
+    expect(lowInfo.monthlyRate).toBe(0);
+    expect(lowInfo.remainingPrincipal).toBe(2_000_000n);
+    expect(Number.isFinite(lowInfo.costPct!)).toBe(true);
+
+    const totalBelowRemaining = makeRule('r-bad-rem', {
+      amount: '850000',
+      remaining_count: 14,
+      loan_principal: '5000000',
+      loan_total_count: 10,
+    });
+    const badRem = loanInfo(totalBelowRemaining, false, today);
+    expect(Number.isFinite(badRem.monthlyRate)).toBe(true);
+    expect(badRem.remainingPrincipal > 0n).toBe(true);
+
+    const readingPartial = loanReading({
+      amount: 850_000n,
+      principal: 16_000_000n,
+      totalCount: null,
+      otherMonthly: 0n,
+      income: 9_500_000n,
+      installment: true,
+    });
+    expect(readingPartial).toHaveLength(1);
+    expect(readingPartial[0].text).toContain('9%');
+  });
 });
 
 describe('installmentMonthly, installmentRatio, and ratioLevel', () => {

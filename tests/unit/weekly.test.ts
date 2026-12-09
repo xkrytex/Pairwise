@@ -102,6 +102,14 @@ describe('weeklySummary and weeklyText', () => {
         category_id: null,
         goal_id: 'g-stnk',
       }),
+      // Shortfall from daily wallet (annual) -> included in weekly total, excluded from top
+      makeTx('t-annual-shortfall', {
+        occurred_on: '2026-12-05',
+        wallet_id: 'w-bca',
+        amount: '150000',
+        category_id: null,
+        goal_id: 'g-stnk',
+      }),
       // Outside range (this Monday)
       makeTx('t-this-week', {
         occurred_on: '2026-12-07',
@@ -113,11 +121,14 @@ describe('weeklySummary and weeklyText', () => {
     const listrik = makeRule('r-listrik', 'Listrik', 11);
     const bpjs = makeRule('r-bpjs', 'BPJS', 15);
     const spotify = makeRule('r-spotify', 'Spotify', 6);
+    const paidOffInstallment = makeRule('r-done', 'Cicilan lunas', 9, {
+      remaining_count: 0,
+    });
 
     const summary = weeklySummary({
       today: '2026-12-07',
       txs,
-      rules: [listrik, bpjs, spotify],
+      rules: [listrik, bpjs, spotify, paidOffInstallment],
       paidRuleIds: new Set(['r-spotify']),
       period,
       firstRecordOn: '2026-11-25',
@@ -126,7 +137,7 @@ describe('weeklySummary and weeklyText', () => {
 
     expect(summary.start).toBe('2026-11-30');
     expect(summary.end).toBe('2026-12-06');
-    expect(summary.total).toBe(555_000n);
+    expect(summary.total).toBe(705_000n);
     expect(summary.previous).toBeNull();
     expect(summary.top).toEqual([
       { categoryId: 'cat-dapur', amount: 200_000n },
@@ -148,7 +159,7 @@ describe('weeklySummary and weeklyText', () => {
       }),
     ).toEqual({
       title: 'Ringkasan minggu lalu, 30 Nov sampai 6 Des',
-      body: 'Uang keluar Rp555.000. Terbesar: Dapur Rp200.000, Jajan Rp150.000, dan Anak Rp100.000. Minggu ini ada 1 tagihan: Listrik 11 Des.',
+      body: 'Uang keluar Rp705.000. Terbesar: Dapur Rp200.000, Jajan Rp150.000, dan Anak Rp100.000. Minggu ini ada 1 tagihan: Listrik 11 Des.',
     });
   });
 

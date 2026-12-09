@@ -46,6 +46,7 @@ function makeTx(
     splits: null,
     goal_id: null,
     rule_id: null,
+    debt_id: null,
     ...overrides,
   };
 }
@@ -70,6 +71,8 @@ function makeRule(
     category_id: null,
     is_subscription: false,
     remaining_count: null,
+    loan_principal: null,
+    loan_total_count: null,
     sort_order: 0,
     ...overrides,
   };

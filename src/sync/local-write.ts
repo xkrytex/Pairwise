@@ -1,7 +1,12 @@
 import Dexie, { type Table, type Transaction } from 'dexie';
 import type { AppDatabase } from '../db/database';
 import { formatHlc, tick, type HlcState } from './hlc';
-import type { RowFor, SyncedTable, TransactionRow } from './tables';
+import type {
+  RecurringRuleRow,
+  RowFor,
+  SyncedTable,
+  TransactionRow,
+} from './tables';
 
 const DEVICE_ID_KEY = 'deviceId';
 const HLC_STATE_KEY = 'hlcState';
@@ -15,12 +20,27 @@ type OptionalTransactionPlanFields = {
   splits?: TransactionRow['splits'];
   goal_id?: TransactionRow['goal_id'];
   rule_id?: TransactionRow['rule_id'];
+  debt_id?: TransactionRow['debt_id'];
+};
+
+type OptionalRuleLoanFields = {
+  loan_principal?: RecurringRuleRow['loan_principal'];
+  loan_total_count?: RecurringRuleRow['loan_total_count'];
 };
 
 export type LocalWriteInput<T extends SyncedTable> = T extends 'transactions'
-  ? Omit<BaseWriteInput<'transactions'>, 'splits' | 'goal_id' | 'rule_id'> &
+  ? Omit<
+      BaseWriteInput<'transactions'>,
+      'splits' | 'goal_id' | 'rule_id' | 'debt_id'
+    > &
       OptionalTransactionPlanFields
-  : BaseWriteInput<T>;
+  : T extends 'recurring_rules'
+    ? Omit<
+        BaseWriteInput<'recurring_rules'>,
+        'loan_principal' | 'loan_total_count'
+      > &
+        OptionalRuleLoanFields
+    : BaseWriteInput<T>;
 
 function syncedTable<T extends SyncedTable>(
   db: AppDatabase,
@@ -95,9 +115,36 @@ async function writeRowInTx<T extends SyncedTable>(
     const existingTx = existing as TransactionRow | undefined;
     fullRow = {
       ...fullRow,
-      splits: txInput.splits !== undefined ? txInput.splits : (existingTx?.splits ?? null),
-      goal_id: txInput.goal_id !== undefined ? txInput.goal_id : (existingTx?.goal_id ?? null),
-      rule_id: txInput.rule_id !== undefined ? txInput.rule_id : (existingTx?.rule_id ?? null),
+      splits:
+        txInput.splits !== undefined
+          ? txInput.splits
+          : (existingTx?.splits ?? null),
+      goal_id:
+        txInput.goal_id !== undefined
+          ? txInput.goal_id
+          : (existingTx?.goal_id ?? null),
+      rule_id:
+        txInput.rule_id !== undefined
+          ? txInput.rule_id
+          : (existingTx?.rule_id ?? null),
+      debt_id:
+        txInput.debt_id !== undefined
+          ? txInput.debt_id
+          : (existingTx?.debt_id ?? null),
+    };
+  } else if (table === 'recurring_rules') {
+    const ruleInput = row as LocalWriteInput<'recurring_rules'>;
+    const existingRule = existing as RecurringRuleRow | undefined;
+    fullRow = {
+      ...fullRow,
+      loan_principal:
+        ruleInput.loan_principal !== undefined
+          ? ruleInput.loan_principal
+          : (existingRule?.loan_principal ?? null),
+      loan_total_count:
+        ruleInput.loan_total_count !== undefined
+          ? ruleInput.loan_total_count
+          : (existingRule?.loan_total_count ?? null),
     };
   }
 

@@ -437,4 +437,48 @@ describe('createSupabaseTransport.applyChanges & getSupabase', () => {
     expect(typeof first.rpc).toBe('function');
     expect(typeof first.from).toBe('function');
   });
+
+  test('pushes debts before transactions in FK-safe order', async () => {
+    const wallet = await writeLocal(db, 'wallets', makeWalletInput(), BASE_NOW_MS);
+    const debtId = '66666666-6666-4666-8666-666666666601';
+    await writeLocal(
+      db,
+      'transactions',
+      makeTransactionInput({
+        id: '77777777-7777-4777-8777-777777777701',
+        kind: 'adjustment',
+        wallet_id: wallet.id,
+        category_id: null,
+        amount: '1000000',
+        note: 'Pinjam dari Kak Dewi',
+        debt_id: debtId,
+      }),
+      BASE_NOW_MS + 100,
+    );
+    await writeLocal(
+      db,
+      'debts',
+      {
+        id: debtId,
+        household_id: HOUSEHOLD_ID,
+        name: 'Kak Dewi',
+        direction: 'owe',
+        promise: null,
+        sort_order: 0,
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+      },
+      BASE_NOW_MS + 200,
+    );
+
+    const result = await pushPending(db, transport);
+    expect(result).toEqual({ sent: 3 });
+
+    const pushedTables = transport.getApplyCalls().map((c) => c.table);
+    expect(pushedTables.indexOf('debts')).toBeGreaterThanOrEqual(0);
+    expect(pushedTables.indexOf('transactions')).toBeGreaterThanOrEqual(0);
+    expect(pushedTables.indexOf('debts')).toBeLessThan(
+      pushedTables.indexOf('transactions'),
+    );
+  });
 });

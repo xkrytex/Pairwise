@@ -352,6 +352,7 @@ describe('pullChanges', () => {
         splits: null,
         goal_id: null,
         rule_id: null,
+        debt_id: null,
       },
     ]);
 
@@ -428,6 +429,7 @@ describe('createSupabaseTransport.fetchChanges', () => {
       splits: null,
       goal_id: null,
       rule_id: null,
+      debt_id: null,
     };
 
     const limitMock = vi
@@ -547,6 +549,157 @@ describe('AppDatabase version 2 upgrade', () => {
       expect(upgradedTx?.splits).toBeNull();
       expect(upgradedTx?.goal_id).toBeNull();
       expect(upgradedTx?.rule_id).toBeNull();
+    } finally {
+      upgradedDb.close();
+      await upgradedDb.delete();
+    }
+  });
+});
+
+describe('Stage 2b sync normalization, pull, and Dexie v3 upgrade', () => {
+  test('normalizeFetchedRow stringifies loan_principal on recurring_rules and preserves null', () => {
+    const withLoan = normalizeFetchedRow('recurring_rules', {
+      id: '55555555-5555-4555-8555-000000000001',
+      household_id: HOUSEHOLD_ID,
+      hlc: formatHlc({ wallMs: BASE_NOW_MS, counter: 0, nodeId: REMOTE_NODE }),
+      updated_by: null,
+      deleted_at: null,
+      server_seq: 20,
+      created_at: '2026-12-08T00:00:00.000Z',
+      name: 'Cicilan motor',
+      amount: 850000,
+      day_of_month: 18,
+      wallet_id: null,
+      category_id: null,
+      is_subscription: false,
+      remaining_count: 14,
+      loan_principal: 16000000,
+      loan_total_count: 24,
+      sort_order: 0,
+    }) as Record<string, unknown>;
+
+    expect(withLoan.amount).toBe('850000');
+    expect(withLoan.loan_principal).toBe('16000000');
+    expect(withLoan.loan_total_count).toBe(24);
+
+    const withoutLoan = normalizeFetchedRow('recurring_rules', {
+      ...withLoan,
+      id: '55555555-5555-4555-8555-000000000002',
+      loan_principal: null,
+      loan_total_count: null,
+    }) as Record<string, unknown>;
+
+    expect(withoutLoan.loan_principal).toBeNull();
+    expect(withoutLoan.loan_total_count).toBeNull();
+  });
+
+  test('pullChanges pulls annual goals cleanly without errors', async () => {
+    transport.seed('goals', [
+      {
+        id: '44444444-4444-4444-8444-000000000010',
+        household_id: HOUSEHOLD_ID,
+        hlc: formatHlc({ wallMs: BASE_NOW_MS, counter: 0, nodeId: REMOTE_NODE }),
+        updated_by: null,
+        deleted_at: null,
+        server_seq: 1,
+        created_at: '2026-12-08T00:00:00.000Z',
+        name: 'Pajak motor',
+        kind: 'annual',
+        target_amount: '450000',
+        target_months: null,
+        deadline: '2027-03',
+        monthly_contribution: '0',
+        opening_amount: '150000',
+        sort_order: 0,
+      } as GoalRow,
+    ]);
+
+    const res = await pullChanges(db, transport, 500, BASE_NOW_MS + 1000);
+    expect(res.received).toBe(1);
+    const saved = await db.goals.get('44444444-4444-4444-8444-000000000010');
+    expect(saved?.kind).toBe('annual');
+    expect(saved?.deadline).toBe('2027-03');
+  });
+
+  test('upgrading Dexie from v2 to v3 backfills debt_id and loan columns to null', async () => {
+    const upgradeDbName = `keuangan-v2-upgrade-${crypto.randomUUID()}`;
+    const v2Db = new Dexie(upgradeDbName);
+    v2Db.version(1).stores({
+      wallets: 'id, household_id, deleted_at',
+      categories: 'id, household_id, deleted_at',
+      transactions: 'id, household_id, deleted_at',
+      outbox: '++seq, [table+rowId], table',
+      syncState: 'table',
+      meta: 'key',
+    });
+    v2Db.version(2).stores({
+      wallets: 'id, household_id, deleted_at',
+      categories: 'id, household_id, deleted_at',
+      goals: 'id, household_id, deleted_at',
+      recurring_rules: 'id, household_id, deleted_at',
+      transactions:
+        'id, household_id, occurred_on, wallet_id, category_id, rule_id, deleted_at',
+      budgets: 'id, household_id, deleted_at',
+      period_closes: 'id, household_id, deleted_at',
+      outbox: '++seq, [table+rowId], table',
+      syncState: 'table',
+      meta: 'key',
+    });
+
+    await v2Db.open();
+    await v2Db.table('transactions').put({
+      id: '44444444-4444-4444-8444-000000000077',
+      household_id: HOUSEHOLD_ID,
+      hlc: formatHlc({ wallMs: BASE_NOW_MS, counter: 0, nodeId: REMOTE_NODE }),
+      updated_by: null,
+      deleted_at: null,
+      server_seq: 5,
+      created_at: '2026-12-08T00:00:00.000Z',
+      kind: 'expense',
+      occurred_on: '2026-12-08',
+      wallet_id: '11111111-1111-4111-8111-000000000001',
+      to_wallet_id: null,
+      amount: '55000',
+      category_id: null,
+      paid_by: null,
+      note: 'Transaksi versi 2',
+      tags: [],
+      parent_id: null,
+      splits: null,
+      goal_id: null,
+      rule_id: null,
+    });
+    await v2Db.table('recurring_rules').put({
+      id: '55555555-5555-4555-8555-000000000077',
+      household_id: HOUSEHOLD_ID,
+      hlc: formatHlc({ wallMs: BASE_NOW_MS, counter: 1, nodeId: REMOTE_NODE }),
+      updated_by: null,
+      deleted_at: null,
+      server_seq: 6,
+      created_at: '2026-12-08T00:00:00.000Z',
+      name: 'Listrik',
+      amount: '350000',
+      day_of_month: 10,
+      wallet_id: null,
+      category_id: null,
+      is_subscription: false,
+      remaining_count: null,
+      sort_order: 0,
+    });
+    v2Db.close();
+
+    const upgradedDb = createDatabase(upgradeDbName);
+    try {
+      const tx = (await upgradedDb.transactions.get(
+        '44444444-4444-4444-8444-000000000077',
+      )) as unknown as Record<string, unknown>;
+      const rule = (await upgradedDb.recurring_rules.get(
+        '55555555-5555-4555-8555-000000000077',
+      )) as unknown as Record<string, unknown>;
+
+      expect(tx.debt_id).toBeNull();
+      expect(rule.loan_principal).toBeNull();
+      expect(rule.loan_total_count).toBeNull();
     } finally {
       upgradedDb.close();
       await upgradedDb.delete();

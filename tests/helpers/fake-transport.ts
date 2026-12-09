@@ -63,6 +63,7 @@ export class FakeTransport implements SyncTransport {
     categories: new Map(),
     goals: new Map(),
     recurring_rules: new Map(),
+    debts: new Map(),
     transactions: new Map(),
     budgets: new Map(),
     period_closes: new Map(),

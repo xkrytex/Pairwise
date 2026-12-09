@@ -59,6 +59,7 @@ export type HouseholdMemberRow = {
   income_kind?: string | null;
   monthly_allowance?: string | number | bigint | null;
   expected_income?: string | number | bigint | null;
+  removed_at?: string | null;
 };
 
 export type SetMemberIncomeArgs = {

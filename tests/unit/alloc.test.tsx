@@ -1300,6 +1300,7 @@ describe('AllocSheet', () => {
       splits: null,
       goal_id: emergency.id,
       rule_id: null,
+      debt_id: null,
     });
 
     fireEvent.click(submitBtn);

@@ -615,10 +615,10 @@ select ok(
 );
 
 select throws_ok(
-  $$select public.apply_changes('debts', '[]'::jsonb)$$,
+  $$select public.apply_changes('unknown_table', '[]'::jsonb)$$,
   'P0001',
   'UNKNOWN_TABLE',
-  'apply_changes rejects debts with UNKNOWN_TABLE'
+  'apply_changes rejects unknown_table with UNKNOWN_TABLE'
 );
 
 select ok(

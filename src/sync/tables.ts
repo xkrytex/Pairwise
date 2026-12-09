@@ -5,6 +5,7 @@ export const SYNCED_TABLES = [
   'categories',
   'goals',
   'recurring_rules',
+  'debts',
   'transactions',
   'budgets',
   'period_closes',
@@ -60,7 +61,7 @@ export type CategoryRow = SyncMetaColumns & {
   sort_order: number;
 };
 
-export type GoalKind = 'emergency' | 'regular';
+export type GoalKind = 'emergency' | 'regular' | 'annual';
 
 export type GoalRow = SyncMetaColumns & {
   name: string;
@@ -81,6 +82,17 @@ export type RecurringRuleRow = SyncMetaColumns & {
   category_id: string | null;
   is_subscription: boolean;
   remaining_count: number | null;
+  loan_principal: string | null;
+  loan_total_count: number | null;
+  sort_order: number;
+};
+
+export type DebtDirection = 'owe' | 'lent';
+
+export type DebtRow = SyncMetaColumns & {
+  name: string;
+  direction: DebtDirection;
+  promise: string | null;
   sort_order: number;
 };
 
@@ -105,6 +117,7 @@ export type TransactionRow = SyncMetaColumns & {
   splits: SplitPart[] | null;
   goal_id: string | null;
   rule_id: string | null;
+  debt_id: string | null;
 };
 
 export type BudgetRow = SyncMetaColumns & {
@@ -124,6 +137,7 @@ export type TableRowMap = {
   categories: CategoryRow;
   goals: GoalRow;
   recurring_rules: RecurringRuleRow;
+  debts: DebtRow;
   transactions: TransactionRow;
   budgets: BudgetRow;
   period_closes: PeriodCloseRow;
@@ -136,6 +150,7 @@ export type SyncRow =
   | CategoryRow
   | GoalRow
   | RecurringRuleRow
+  | DebtRow
   | TransactionRow
   | BudgetRow
   | PeriodCloseRow;

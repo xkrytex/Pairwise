@@ -287,6 +287,7 @@ describe('RecordSheet', () => {
       splits: null,
       goal_id: null,
       rule_id: null,
+      debt_id: null,
     });
 
     renderInsideProviders(
@@ -402,6 +403,7 @@ describe('RecordSheet', () => {
       ],
       goal_id: null,
       rule_id: null,
+      debt_id: null,
     });
 
     renderInsideProviders(
@@ -532,6 +534,7 @@ describe('RecordSheet', () => {
       splits: null,
       goal_id: null,
       rule_id: null,
+      debt_id: null,
     });
 
     const firstRender = renderInsideProviders(

@@ -146,6 +146,7 @@ function makeTx(
     splits: null,
     goal_id: null,
     rule_id: null,
+    debt_id: null,
     ...overrides,
   };
 }

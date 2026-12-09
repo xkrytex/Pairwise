@@ -202,7 +202,7 @@ describe('App', () => {
     ).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Pairwise' })).toBeTruthy();
     await waitFor(() => {
-      expect(screen.getByText('Uang keluar Rp0')).toBeTruthy();
+      expect(screen.getByText('Rencana belum diisi.')).toBeTruthy();
     });
   });
 
@@ -264,7 +264,7 @@ describe('App', () => {
       expect(
         screen.getByRole('navigation', { name: 'Menu utama' }),
       ).toBeTruthy();
-      expect(screen.getByText(/sejak gajian/)).toBeTruthy();
+      expect(screen.getByText(/gajian/i)).toBeTruthy();
     });
     expect(mocks.startSession).toHaveBeenCalledTimes(1);
     expect(mocks.startSession).toHaveBeenLastCalledWith(
@@ -301,7 +301,7 @@ describe('App', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText(/sejak awal periode/)).toBeTruthy();
+    expect(screen.getByText(/awal periode/i)).toBeTruthy();
     expect(mocks.startSession).toHaveBeenCalledTimes(2);
     expect(mocks.startSession).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: 'hh-2', name: 'Keluarga Dua' }),
@@ -849,7 +849,7 @@ describe('App', () => {
       expect(
         screen.getByRole('navigation', { name: 'Menu utama' }),
       ).toBeTruthy();
-      expect(screen.getByText(/sejak awal periode/)).toBeTruthy();
+      expect(screen.getByText(/awal periode/i)).toBeTruthy();
     });
     expect(mocks.startSession).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'Keluarga Offline' }),

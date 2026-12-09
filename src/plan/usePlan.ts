@@ -350,43 +350,47 @@ export function usePlanData(
 
   const raw = useLiveQuery(
     async () => {
-      const [
-        wallets,
-        categories,
-        goals,
-        recurringRules,
-        transactions,
-        budgets,
-        periodCloses,
-      ] = await Promise.all([
-        activeDb.wallets.where('household_id').equals(household.id).toArray(),
-        activeDb.categories.where('household_id').equals(household.id).toArray(),
-        activeDb.goals.where('household_id').equals(household.id).toArray(),
-        activeDb.recurring_rules
-          .where('household_id')
-          .equals(household.id)
-          .toArray(),
-        activeDb.transactions
-          .where('household_id')
-          .equals(household.id)
-          .toArray(),
-        activeDb.budgets.where('household_id').equals(household.id).toArray(),
-        activeDb.period_closes
-          .where('household_id')
-          .equals(household.id)
-          .toArray(),
-      ]);
+      try {
+        const [
+          wallets,
+          categories,
+          goals,
+          recurringRules,
+          transactions,
+          budgets,
+          periodCloses,
+        ] = await Promise.all([
+          activeDb.wallets.where('household_id').equals(household.id).toArray(),
+          activeDb.categories.where('household_id').equals(household.id).toArray(),
+          activeDb.goals.where('household_id').equals(household.id).toArray(),
+          activeDb.recurring_rules
+            .where('household_id')
+            .equals(household.id)
+            .toArray(),
+          activeDb.transactions
+            .where('household_id')
+            .equals(household.id)
+            .toArray(),
+          activeDb.budgets.where('household_id').equals(household.id).toArray(),
+          activeDb.period_closes
+            .where('household_id')
+            .equals(household.id)
+            .toArray(),
+        ]);
 
-      return {
-        householdId: household.id,
-        wallets,
-        categories,
-        goals,
-        recurringRules,
-        transactions,
-        budgets,
-        periodCloses,
-      };
+        return {
+          householdId: household.id,
+          wallets,
+          categories,
+          goals,
+          recurringRules,
+          transactions,
+          budgets,
+          periodCloses,
+        };
+      } catch {
+        return null;
+      }
     },
     [activeDb, household.id],
   );

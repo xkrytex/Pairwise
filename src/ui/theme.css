@@ -200,7 +200,7 @@ h1, h2, .headline, .big { text-wrap: balance; }
 .stack-act { display: grid; gap: .625rem; margin-top: 1rem; }
 .btn-row { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
 .btn-row > * { flex: 1 1 0; }
-.notice .btn-row > * { flex: 1 1 auto; width: auto; padding-left: 1rem; padding-right: 1rem; }
+.notice .btn-row > * { flex: 1 1 auto; width: auto; padding-left: 1rem; padding-right: 1rem; white-space: nowrap; }
 
 /* full-width stepper: same shape everywhere so rows line up */
 .stepper { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr) 2.75rem; align-items: center; gap: .5rem; margin-top: .5rem; }
@@ -327,6 +327,7 @@ h1, h2, .headline, .big { text-wrap: balance; }
   .olist > li { grid-template-columns: 1fr; }
   .sync { white-space: normal; }
   .stepper output { grid-column: 1 / -1; grid-row: 1; }
+  .notice .btn-row > * { white-space: normal; }
 }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }

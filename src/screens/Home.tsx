@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { SyncChip } from '../app/SyncChip';
 import { useConnection } from '../app/connection';
@@ -12,6 +12,7 @@ import {
 import { useNavigation } from '../app/navigation';
 import { getAppDatabase } from '../auth/session';
 import type { AppDatabase, OutboxEntry } from '../db/database';
+import { normalizeCategoryName } from '../household/defaults';
 import type { Household } from '../household/household';
 import {
   addDays,
@@ -25,26 +26,35 @@ import {
   describeTx,
   inPeriod,
   isDailyWallet,
-  spentInPeriod,
+  sortWallets,
   walletBalance,
   type TxContext,
 } from '../lib/ledger';
 import { formatRupiah } from '../lib/money';
 import { dayIndex, periodFor } from '../lib/period';
+import { billReminders, salaryReminder } from '../lib/reminders';
+import { usePlanData, type PlanRuleItem } from '../plan/usePlan';
 import { InstallSheet } from '../sheets/InstallSheet';
+import { PaySheet } from '../sheets/PaySheet';
+import { RecordSheet } from '../sheets/RecordSheet';
 import { RestoreSheet } from '../sheets/RestoreSheet';
+import { TransferSheet } from '../sheets/TransferSheet';
 import { TxInfoSheet } from '../sheets/TxInfoSheet';
 import {
   syncStatusStore,
   useSyncStatus,
   type SyncStatusStore,
 } from '../sync/status';
-import type {
-  CategoryRow,
-  TransactionRow,
-  WalletRow,
+import {
+  toAmount,
+  type CategoryRow,
+  type RecurringRuleRow,
+  type TransactionRow,
+  type WalletRow,
 } from '../sync/tables';
-import { Hero, Notice, Row, useSheet } from '../ui/primitives';
+import { Road } from '../ui/Road';
+import { Card, Hero, Notice, Row, useSheet, useToast } from '../ui/primitives';
+import { cx } from '../ui/primitives/cx';
 
 export type HomeProps = {
   household: Household;
@@ -55,6 +65,8 @@ export type HomeProps = {
   now?: Date;
   today?: LocalDate;
   onSelectTx?: (tx: TransactionRow, opener: HTMLElement) => void;
+  onOpenAlloc?: (incomeTxId: string, opener?: HTMLElement) => void;
+  onOpenClosePeriod?: () => void;
 };
 
 type HomeQueryResult =
@@ -64,8 +76,12 @@ type HomeQueryResult =
       categories: CategoryRow[];
       transactions: TransactionRow[];
       outbox: OutboxEntry[];
+      salarySnoozedOn: LocalDate | null;
+      billSnoozed: Map<string, LocalDate>;
     }
   | { status: 'error' };
+
+const SALARY_CATEGORY_KEY = normalizeCategoryName('Gaji');
 
 function safeFormatTime(iso: string, timeZone: string): string | null {
   try {
@@ -84,6 +100,19 @@ function compareRecentTx(a: TransactionRow, b: TransactionRow): number {
   );
 }
 
+function compareUnpaidRule(
+  a: PlanRuleItem & { due: LocalDate },
+  b: PlanRuleItem & { due: LocalDate },
+): number {
+  if (a.due !== b.due) {
+    return a.due < b.due ? -1 : 1;
+  }
+  if (a.row.sort_order !== b.row.sort_order) {
+    return a.row.sort_order - b.row.sort_order;
+  }
+  return a.row.name.localeCompare(b.row.name);
+}
+
 function formatWhenLabel(
   tx: TransactionRow,
   currentToday: LocalDate,
@@ -98,6 +127,10 @@ function formatWhenLabel(
   return formatDateShort(tx.occurred_on);
 }
 
+function formatEditableAmount(amount: bigint): string {
+  return formatRupiah(amount).replace(/^-?Rp/, '');
+}
+
 export function Home({
   household,
   currentUserId,
@@ -107,10 +140,13 @@ export function Home({
   now,
   today,
   onSelectTx,
+  onOpenAlloc,
+  onOpenClosePeriod,
 }: HomeProps) {
   const activeDb = db ?? database ?? getAppDatabase();
-  const { push } = useNavigation();
+  const { goTab, push } = useNavigation();
   const { openSheet, closeSheet } = useSheet();
+  const { say } = useToast();
   const connection = useConnection(syncStore);
   const syncStatus = useSyncStatus(syncStore);
 
@@ -118,34 +154,65 @@ export function Home({
   useInstallPrompt();
 
   const [dismissedUntil, setDismissedUntil] = useState<number | null>(null);
+  const headlineRef = useRef<HTMLParagraphElement | null>(null);
+
+  const resolvedNow = now ?? new Date();
+  const currentNowMs = resolvedNow.getTime();
+  const currentToday = today ?? todayIn(household.timezone, resolvedNow);
+  const fallbackPeriod = useMemo(
+    () => periodFor(household.payday, currentToday),
+    [household.payday, currentToday],
+  );
+  const planData = usePlanData(household, currentToday, activeDb);
 
   const queryResult = useLiveQuery(
     async (): Promise<HomeQueryResult> => {
       try {
-        const [wallets, categories, transactions, outbox] = await Promise.all([
-          activeDb.wallets
-            .where('household_id')
-            .equals(household.id)
-            .filter((w) => w.deleted_at === null)
-            .toArray(),
-          activeDb.categories
-            .where('household_id')
-            .equals(household.id)
-            .filter((c) => c.deleted_at === null)
-            .toArray(),
-          activeDb.transactions
-            .where('household_id')
-            .equals(household.id)
-            .filter((t) => t.deleted_at === null)
-            .toArray(),
-          activeDb.outbox.toArray(),
-        ]);
+        const [wallets, categories, transactions, outbox, metaRows] =
+          await Promise.all([
+            activeDb.wallets
+              .where('household_id')
+              .equals(household.id)
+              .filter((w) => w.deleted_at === null)
+              .toArray(),
+            activeDb.categories
+              .where('household_id')
+              .equals(household.id)
+              .filter((c) => c.deleted_at === null)
+              .toArray(),
+            activeDb.transactions
+              .where('household_id')
+              .equals(household.id)
+              .filter((t) => t.deleted_at === null)
+              .toArray(),
+            activeDb.outbox.toArray(),
+            activeDb.meta ? activeDb.meta.toArray() : Promise.resolve([]),
+          ]);
+
+        let salarySnoozedOn: LocalDate | null = null;
+        const billSnoozed = new Map<string, LocalDate>();
+        for (const row of metaRows) {
+          if (typeof row.value !== 'string') {
+            continue;
+          }
+          if (row.key === 'snooze:salary') {
+            salarySnoozedOn = row.value;
+          } else if (row.key.startsWith('snooze:bill:')) {
+            const ruleId = row.key.slice('snooze:bill:'.length);
+            if (ruleId) {
+              billSnoozed.set(ruleId, row.value);
+            }
+          }
+        }
+
         return {
           status: 'ready',
           wallets,
           categories,
           transactions,
           outbox,
+          salarySnoozedOn,
+          billSnoozed,
         };
       } catch {
         return { status: 'error' };
@@ -154,14 +221,35 @@ export function Home({
     [activeDb, household.id],
   );
 
-  const resolvedNow = now ?? new Date();
-  const currentNowMs = resolvedNow.getTime();
-  const currentToday = today ?? todayIn(household.timezone, resolvedNow);
-  const period = useMemo(
-    () => periodFor(household.payday, currentToday),
-    [household.payday, currentToday],
+  const isError = queryResult?.status === 'error';
+  const isDataReady = queryResult?.status === 'ready' && planData !== undefined;
+  const isLoading = !isError && !isDataReady;
+  const hasQueryRows = queryResult?.status === 'ready';
+
+  const wallets = useMemo(
+    () => (hasQueryRows ? queryResult.wallets : []),
+    [hasQueryRows, queryResult],
   );
-  const currentDayIndex = dayIndex(period, currentToday);
+  const categories = useMemo(
+    () => (hasQueryRows ? queryResult.categories : []),
+    [hasQueryRows, queryResult],
+  );
+  const transactions = useMemo(
+    () => (hasQueryRows ? queryResult.transactions : []),
+    [hasQueryRows, queryResult],
+  );
+  const outbox = useMemo(
+    () => (hasQueryRows ? queryResult.outbox : []),
+    [hasQueryRows, queryResult],
+  );
+  const salarySnoozedOn = hasQueryRows ? queryResult.salarySnoozedOn : null;
+  const billSnoozed = useMemo(
+    () => (hasQueryRows ? queryResult.billSnoozed : new Map<string, LocalDate>()),
+    [hasQueryRows, queryResult],
+  );
+
+  const period = planData?.period ?? fallbackPeriod;
+  const currentDayIndex = planData?.idx ?? dayIndex(period, currentToday);
   const isPaydayMode = household.settings.periodMode === 'payday';
 
   const isAdmin = household.role === 'admin';
@@ -183,27 +271,7 @@ export function Home({
     (dismissedUntil !== null && currentNowMs < dismissedUntil);
   const showInstallNotice = !standalone && !installDismissed;
 
-  const isLoading = queryResult === undefined;
-  const isReady = queryResult?.status === 'ready';
-  const isError = queryResult?.status === 'error';
-  const wallets = useMemo(
-    () => (isReady ? queryResult.wallets : []),
-    [isReady, queryResult],
-  );
-  const categories = useMemo(
-    () => (isReady ? queryResult.categories : []),
-    [isReady, queryResult],
-  );
-  const transactions = useMemo(
-    () => (isReady ? queryResult.transactions : []),
-    [isReady, queryResult],
-  );
-  const outbox = useMemo(
-    () => (isReady ? queryResult.outbox : []),
-    [isReady, queryResult],
-  );
-
-  const pendingCount = isReady ? outbox.length : syncStatus.pending;
+  const pendingCount = hasQueryRows ? outbox.length : syncStatus.pending;
   const unsentTxIds = useMemo(
     () =>
       new Set(
@@ -214,13 +282,8 @@ export function Home({
     [outbox],
   );
 
-  const spent = useMemo(
-    () => spentInPeriod(transactions, period),
-    [transactions, period],
-  );
-
   const dailyWallets = useMemo(
-    () => wallets.filter(isDailyWallet),
+    () => sortWallets(wallets.filter(isDailyWallet)),
     [wallets],
   );
   const dailyTotal = useMemo(
@@ -233,7 +296,7 @@ export function Home({
   );
 
   const holdingWallets = useMemo(
-    () => wallets.filter((w) => w.kind === 'holding'),
+    () => sortWallets(wallets.filter((w) => w.kind === 'holding')),
     [wallets],
   );
   const holdingTotal = useMemo(
@@ -245,12 +308,43 @@ export function Home({
     [holdingWallets, transactions],
   );
 
+  const walletBalances = useMemo(() => {
+    const map = new Map<string, bigint>();
+    for (const wallet of wallets) {
+      map.set(wallet.id, walletBalance(wallet, transactions));
+    }
+    return map;
+  }, [wallets, transactions]);
+
+  const walletNames = useMemo(
+    () => new Map(wallets.map((w) => [w.id, w.name])),
+    [wallets],
+  );
+
+  const varSpent = useMemo(() => {
+    let total = 0n;
+    for (const tx of transactions) {
+      if (
+        tx.kind === 'expense' &&
+        tx.rule_id === null &&
+        inPeriod(tx, period)
+      ) {
+        total += toAmount(tx.amount);
+      }
+    }
+    return total;
+  }, [transactions, period]);
+
   const periodTxs = useMemo(
     () => transactions.filter((tx) => inPeriod(tx, period)),
     [transactions, period],
   );
   const recentTxs = useMemo(
-    () => [...periodTxs].sort(compareRecentTx).slice(0, 3),
+    () =>
+      periodTxs
+        .filter((tx) => tx.kind === 'expense' || tx.kind === 'income')
+        .sort(compareRecentTx)
+        .slice(0, 3),
     [periodTxs],
   );
 
@@ -266,10 +360,198 @@ export function Home({
     [wallets, categories, household.members, currentUserId],
   );
 
+  const salaryCategory = useMemo(
+    () =>
+      categories.find(
+        (cat) =>
+          cat.kind === 'income' &&
+          normalizeCategoryName(cat.name) === SALARY_CATEGORY_KEY,
+      ) ?? null,
+    [categories],
+  );
+
+  const meMember = useMemo(
+    () => household.members.find((m) => m.userId === currentUserId) ?? null,
+    [household.members, currentUserId],
+  );
+
+  const activeSalaryReminder = useMemo(() => {
+    if (!isDataReady || !planData || !meMember) {
+      return null;
+    }
+    return salaryReminder({
+      me: meMember,
+      period: planData.period,
+      today: currentToday,
+      txs: transactions,
+      salaryCategoryId: salaryCategory?.id ?? null,
+      defaultWalletName: dailyWallets[0]?.name ?? 'Dompet',
+      snoozedOn: salarySnoozedOn,
+    });
+  }, [
+    isDataReady,
+    planData,
+    meMember,
+    currentToday,
+    transactions,
+    salaryCategory,
+    dailyWallets,
+    salarySnoozedOn,
+  ]);
+
+  const activeBillReminders = useMemo(() => {
+    if (!isDataReady || !planData) {
+      return [];
+    }
+    const paidRuleIds = new Set(
+      planData.rules.filter((item) => item.paid).map((item) => item.row.id),
+    );
+    return billReminders({
+      rules: planData.rules.map((item) => item.row),
+      period: planData.period,
+      today: currentToday,
+      paidRuleIds,
+      balances: walletBalances,
+      walletNames,
+      fallbackWalletId: dailyWallets[0]?.id ?? null,
+      snoozed: billSnoozed,
+    });
+  }, [
+    isDataReady,
+    planData,
+    currentToday,
+    walletBalances,
+    walletNames,
+    dailyWallets,
+    billSnoozed,
+  ]);
+
+  const unpaidBills = useMemo(() => {
+    if (!planData) {
+      return [];
+    }
+    return planData.rules
+      .filter(
+        (item): item is PlanRuleItem & { due: LocalDate } =>
+          !item.paid && item.due !== null,
+      )
+      .sort(compareUnpaidRule);
+  }, [planData]);
+
+  const sortedPlannedCategories = useMemo(() => {
+    if (!planData) {
+      return [];
+    }
+    return planData.categories
+      .filter((item) => item.plan > 0n)
+      .sort((a, b) => {
+        if (b.status.sortKey !== a.status.sortKey) {
+          return b.status.sortKey > a.status.sortKey ? 1 : -1;
+        }
+        return a.row.sort_order - b.row.sort_order;
+      });
+  }, [planData]);
+
+  function openPaySheet(
+    rule: RecurringRuleRow,
+    due: LocalDate | null,
+    opener: HTMLElement,
+  ) {
+    openSheet(
+      <PaySheet
+        ruleId={rule.id}
+        rule={rule}
+        due={due}
+        household={household}
+        userId={currentUserId}
+        db={activeDb}
+        today={currentToday}
+        onClose={closeSheet}
+      />,
+      opener,
+    );
+  }
+
+  async function handleSnoozeSalary() {
+    try {
+      await activeDb.meta.put({ key: 'snooze:salary', value: currentToday });
+      headlineRef.current?.focus({ preventScroll: true });
+      say('Diingatkan lagi besok. Catat gaji lewat tombol Catat begitu masuk.');
+    } catch (err) {
+      console.error(err);
+      say('Belum bisa disimpan. Coba lagi.');
+    }
+  }
+
+  async function handleSnoozeBill(rule: RecurringRuleRow) {
+    try {
+      await activeDb.meta.put({
+        key: `snooze:bill:${rule.id}`,
+        value: currentToday,
+      });
+      say(`Diingatkan lagi besok. ${rule.name} belum dibayar.`);
+    } catch (err) {
+      console.error(err);
+      say('Belum bisa disimpan. Coba lagi.');
+    }
+  }
+
   const dateLine = `${dayName(currentToday)}, ${formatDateShort(currentToday)}, hari ke-${currentDayIndex} dari ${period.length}`;
-  const subLine = isPaydayMode
-    ? `sejak gajian ${formatDateShort(period.start)}. Gajian berikutnya ${formatDateShort(period.nextPayday)}.`
-    : `sejak awal periode ${formatDateShort(period.start)}. Awal periode berikutnya ${formatDateShort(period.nextPayday)}.`;
+  const nextPaydayLabel = formatDateShort(period.nextPayday);
+
+  let heroHeadline = 'Uang keluar …';
+  let heroLead = isPaydayMode
+    ? `sejak gajian ${formatDateShort(period.start)}. Gajian berikutnya ${nextPaydayLabel}.`
+    : `sejak awal periode ${formatDateShort(period.start)}. Awal periode berikutnya ${nextPaydayLabel}.`;
+
+  if (isError) {
+    heroHeadline = 'Data belum terbaca.';
+    heroLead = 'Muat ulang aplikasi lalu coba lagi.';
+  } else if (isDataReady && planData) {
+    const p = planData.pace;
+    if (p.noPlan) {
+      heroHeadline = 'Rencana belum diisi.';
+      heroLead = isPaydayMode
+        ? `Gajian ${nextPaydayLabel}. Isi rencana per kategori supaya tanggal habis bisa dihitung.`
+        : `Awal periode berikutnya ${nextPaydayLabel}. Isi rencana per kategori supaya tanggal habis bisa dihitung.`;
+    } else if (p.left <= 0n) {
+      heroHeadline = 'Rencana belanja sudah habis.';
+      heroLead = isPaydayMode
+        ? `Gajian ${nextPaydayLabel}. Belanja berikutnya diambil dari cadangan.`
+        : `Awal periode berikutnya ${nextPaydayLabel}. Belanja berikutnya diambil dari cadangan.`;
+    } else if (varSpent === 0n) {
+      heroHeadline = 'Belum ada uang keluar periode ini.';
+      heroLead = isPaydayMode
+        ? `Gajian ${nextPaydayLabel}. Catat setiap uang keluar supaya tanggal habis bisa dihitung.`
+        : `Awal periode berikutnya ${nextPaydayLabel}. Catat setiap uang keluar supaya tanggal habis bisa dihitung.`;
+    } else if (p.uncovered === 0) {
+      heroHeadline = isPaydayMode
+        ? 'Dengan laju sekarang, rencana cukup sampai gajian.'
+        : 'Dengan laju sekarang, rencana cukup sampai akhir periode.';
+      heroLead = isPaydayMode
+        ? `Gajian ${nextPaydayLabel}.`
+        : `Awal periode berikutnya ${nextPaydayLabel}.`;
+    } else {
+      heroHeadline = `Rencana belanja habis ${p.outDate ? formatDateShort(p.outDate) : nextPaydayLabel}.`;
+      heroLead = isPaydayMode
+        ? `Gajian ${nextPaydayLabel}. Ada ${p.uncovered} hari tanpa rencana.`
+        : `Awal periode berikutnya ${nextPaydayLabel}. Ada ${p.uncovered} hari tanpa rencana.`;
+    }
+  }
+
+  const pendingIncome = isDataReady && planData ? planData.pendingIncome : null;
+  const pendingIncomeLabel = pendingIncome
+    ? pendingIncome.tx.note?.trim() ||
+      (pendingIncome.tx.category_id
+        ? categories.find((c) => c.id === pendingIncome.tx.category_id)?.name
+        : null) ||
+      'Uang masuk'
+    : '';
+  const showLastDayNotice =
+    isDataReady &&
+    planData !== undefined &&
+    planData.idx === planData.period.length &&
+    !planData.closedThisPeriod;
 
   return (
     <>
@@ -279,10 +561,20 @@ export function Home({
         onSettings={() => push('settings')}
       >
         <p className="date">{dateLine}</p>
-        <p className="headline num" id="headline">
-          {isReady ? `Uang keluar ${formatRupiah(spent)}` : 'Uang keluar …'}
+        <p className="headline num" id="headline" ref={headlineRef} tabIndex={-1}>
+          {heroHeadline}
         </p>
-        <p className="lead num">{subLine}</p>
+        <p className="lead num">{heroLead}</p>
+        {isDataReady && planData && !planData.pace.noPlan ? (
+          <Road
+            period={planData.period}
+            idx={planData.idx}
+            pace={planData.pace}
+            bills={planData.rules}
+            periodMode={household.settings.periodMode}
+            today={currentToday}
+          />
+        ) : null}
       </Hero>
 
       <div className="pad">
@@ -359,6 +651,178 @@ export function Home({
           </Notice>
         ) : null}
 
+        {isDataReady && planData && planData.pace.noPlan ? (
+          <Notice
+            title="Rencana belanja belum diisi"
+            actions={
+              <button
+                type="button"
+                className="primary"
+                onClick={() => goTab('plan')}
+              >
+                Isi rencana
+              </button>
+            }
+          >
+            Isi rencana per kategori dan tagihan supaya batas harian dan tanggal
+            habis bisa dihitung.
+          </Notice>
+        ) : null}
+
+        {activeSalaryReminder ? (
+          <Notice
+            title="Gaji biasanya masuk hari ini"
+            actions={
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={(event) =>
+                    openSheet(
+                      <RecordSheet
+                        mode="new"
+                        household={household}
+                        userId={currentUserId}
+                        db={activeDb}
+                        today={currentToday}
+                        initialKind="income"
+                        initialAmount={formatEditableAmount(
+                          activeSalaryReminder.amount,
+                        )}
+                        initialCategoryId={salaryCategory?.id ?? null}
+                        onClose={closeSheet}
+                      />,
+                      event.currentTarget,
+                    )
+                  }
+                >
+                  Sudah masuk, catat
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => void handleSnoozeSalary()}
+                >
+                  Belum masuk
+                </button>
+              </>
+            }
+          >
+            {`${activeSalaryReminder.incomeName} ${formatRupiah(activeSalaryReminder.amount)} ke ${activeSalaryReminder.walletName}. Kalau sudah masuk, catat sekarang supaya bagian tabungan langsung disisihkan.`}
+          </Notice>
+        ) : null}
+
+        {activeBillReminders.map((item) => (
+          <Notice
+            key={item.rule.id}
+            tone={item.lateDays > 0 || item.shortfall > 0n ? 'red' : 'default'}
+            title={
+              item.lateDays > 0
+                ? `${item.rule.name} lewat jatuh tempo ${item.lateDays} hari`
+                : `${item.rule.name} jatuh tempo hari ini`
+            }
+            actions={
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={(event) =>
+                    openPaySheet(item.rule, item.due, event.currentTarget)
+                  }
+                >
+                  Sudah dibayar
+                </button>
+                {item.shortfall > 0n ? (
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={(event) =>
+                      openSheet(
+                        <TransferSheet
+                          household={household}
+                          userId={currentUserId}
+                          db={activeDb}
+                          today={currentToday}
+                          onClose={closeSheet}
+                        />,
+                        event.currentTarget,
+                      )
+                    }
+                  >
+                    Pindah uang
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => void handleSnoozeBill(item.rule)}
+                >
+                  Belum
+                </button>
+              </>
+            }
+          >
+            {`${formatRupiah(toAmount(item.rule.amount))} dibayar dari ${item.walletName}. Saldo ${item.walletName} sekarang ${formatRupiah(item.balance)}.${
+              item.shortfall > 0n
+                ? ` Kurang ${formatRupiah(item.shortfall)}. Pindahkan uang dulu sebelum membayar.`
+                : ''
+            }`}
+          </Notice>
+        ))}
+
+        {pendingIncome ? (
+          <Notice
+            tone="red"
+            title={
+              <span className="num">
+                {`${formatRupiah(pendingIncome.saveAmount)} belum disisihkan`}
+              </span>
+            }
+            actions={
+              <button
+                type="button"
+                className="primary"
+                onClick={(event) => {
+                  if (onOpenAlloc) {
+                    onOpenAlloc(pendingIncome.tx.id, event.currentTarget);
+                  } else {
+                    say('Pengisian ke tabungan hadir di pembaruan berikutnya.');
+                  }
+                }}
+              >
+                Sisihkan sekarang
+              </button>
+            }
+          >
+            {`${pendingIncomeLabel} ${formatRupiah(toAmount(pendingIncome.tx.amount))} sudah tercatat, tetapi belum ada yang masuk ke tabungan.`}
+          </Notice>
+        ) : null}
+
+        {showLastDayNotice ? (
+          <Notice
+            title="Hari terakhir periode ini"
+            actions={
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  if (onOpenClosePeriod) {
+                    onOpenClosePeriod();
+                  } else {
+                    say('Tutup bulan hadir di pembaruan berikutnya.');
+                  }
+                }}
+              >
+                Tutup bulan
+              </button>
+            }
+          >
+            {isPaydayMode
+              ? `Gajian besok, ${nextPaydayLabel}. Tutup bulan dulu: cocokkan saldo dompet dan pindahkan sisa uang.`
+              : `Periode baru besok, ${nextPaydayLabel}. Tutup bulan dulu: cocokkan saldo dompet dan pindahkan sisa uang.`}
+          </Notice>
+        ) : null}
+
         {isError ? (
           <Notice tone="red" title="Gagal memuat catatan">
             Data di perangkat belum bisa dibaca. Muat ulang aplikasi lalu coba
@@ -368,6 +832,141 @@ export function Home({
 
         {!isError ? (
           <>
+            {isDataReady && planData ? (
+              <>
+                <div className="section">
+                  <p className="plain num">
+                    {planData.pace.noPlan ? (
+                      <>
+                        Uang keluar{' '}
+                        <strong>{formatRupiah(planData.pace.spent)}</strong>{' '}
+                        periode ini.
+                      </>
+                    ) : (
+                      <>
+                        Uang keluar{' '}
+                        <strong>{formatRupiah(planData.pace.spent)}</strong>{' '}
+                        dari rencana {formatRupiah(planData.planTotal)}.
+                      </>
+                    )}
+                  </p>
+                </div>
+
+                <div className="section">
+                  <h2>Tagihan sebelum gajian</h2>
+                  <Card>
+                    {unpaidBills.length > 0 ? (
+                      unpaidBills.map((item) => (
+                        <Row
+                          key={item.row.id}
+                          title={item.row.name}
+                          right={formatRupiah(toAmount(item.row.amount))}
+                          meta={
+                            <>
+                              {`${formatDateShort(item.due)}, `}
+                              {item.late ? (
+                                <span className="warn">
+                                  setelah rencana habis
+                                </span>
+                              ) : (
+                                'tertutup rencana'
+                              )}
+                            </>
+                          }
+                          extra={
+                            <button
+                              type="button"
+                              className="secondary sm"
+                              aria-label={`Tandai dibayar: ${item.row.name}`}
+                              onClick={(event) =>
+                                openPaySheet(
+                                  item.row,
+                                  item.due,
+                                  event.currentTarget,
+                                )
+                              }
+                            >
+                              Tandai dibayar
+                            </button>
+                          }
+                        />
+                      ))
+                    ) : (
+                      <p className="empty">
+                        Semua tagihan periode ini sudah dibayar.
+                      </p>
+                    )}
+                  </Card>
+                </div>
+
+                <div className="section">
+                  <h2>Per kategori, dari yang paling cepat</h2>
+                  <Card>
+                    {sortedPlannedCategories.length > 0 ? (
+                      sortedPlannedCategories.map((catItem) => {
+                        const fillPct =
+                          catItem.plan > 0n
+                            ? Math.min(
+                                100,
+                                Number((catItem.spent * 1000n) / catItem.plan) /
+                                  10,
+                              )
+                            : 100;
+                        const todayPct = Math.min(
+                          100,
+                          Math.max(
+                            0,
+                            (planData.idx / Math.max(1, planData.period.length)) *
+                              100,
+                          ),
+                        );
+
+                        return (
+                          <Row
+                            key={catItem.row.id}
+                            title={catItem.row.name}
+                            right={formatRupiah(catItem.spent)}
+                            meta={`dari ${formatRupiah(catItem.plan)}`}
+                            extra={
+                              <>
+                                <span
+                                  className={cx(
+                                    'cbar',
+                                    catItem.spent > catItem.plan && 'over',
+                                  )}
+                                  aria-hidden="true"
+                                >
+                                  <b style={{ width: `${fillPct.toFixed(1)}%` }} />
+                                  <s style={{ left: `${todayPct.toFixed(1)}%` }} />
+                                </span>
+                                <span
+                                  className={cx(
+                                    'cstat',
+                                    catItem.status.kind !== 'ok' && 'warn',
+                                  )}
+                                >
+                                  {catItem.status.text}
+                                </span>
+                              </>
+                            }
+                          />
+                        );
+                      })
+                    ) : (
+                      <p className="empty">
+                        Belum ada kategori. Tambahkan di Rencana.
+                      </p>
+                    )}
+                  </Card>
+                  {sortedPlannedCategories.length > 0 ? (
+                    <p className="plain meta" style={{ marginTop: '.5rem' }}>
+                      Garis tegak: batas wajar belanja sampai hari ini.
+                    </p>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
+
             <div className="section">
               <h2>Uang kita</h2>
               <div className="flat">
@@ -381,6 +980,21 @@ export function Home({
                       meta={`${dailyWallets.length} dompet, bisa dipakai belanja`}
                       onClick={() => push('wallets')}
                     />
+                    {planData && planData.savingsWallet !== null ? (
+                      <Row
+                        title="Tabungan"
+                        right={formatRupiah(planData.savingsBalance)}
+                        meta={
+                          <>
+                            <span className="good">
+                              {`${formatRupiah(planData.savedThisPeriod)} disisihkan`}
+                            </span>{' '}
+                            periode ini
+                          </>
+                        }
+                        onClick={() => goTab('save')}
+                      />
+                    ) : null}
                     {holdingWallets.length > 0 ? (
                       <Row
                         title="Penampung"
@@ -408,13 +1022,19 @@ export function Home({
                     {recentTxs.length > 0 ? (
                       recentTxs.map((tx) => {
                         const view = describeTx(tx, txContext);
+                        const metaPrefix =
+                          tx.kind === 'expense' &&
+                          tx.rule_id !== null &&
+                          tx.category_id === null
+                            ? view.meta.replace(/^Tanpa kategori/, 'Tagihan')
+                            : view.meta;
                         const whenLabel = formatWhenLabel(
                           tx,
                           currentToday,
                           household.timezone,
                         );
                         const meta = [
-                          view.meta,
+                          metaPrefix,
                           whenLabel,
                           unsentTxIds.has(tx.id) ? 'belum terkirim' : null,
                         ]

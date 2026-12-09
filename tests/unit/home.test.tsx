@@ -18,9 +18,16 @@ import { createDatabase, type AppDatabase } from '../../src/db/database';
 import type { Household } from '../../src/household/household';
 import { Home } from '../../src/screens/Home';
 import { InstallSheet } from '../../src/sheets/InstallSheet';
+import { PaySheet } from '../../src/sheets/PaySheet';
 import { writeLocal } from '../../src/sync/local-write';
 import { createSyncStatusStore, type SyncStatusStore } from '../../src/sync/status';
-import type { TransactionRow, WalletRow } from '../../src/sync/tables';
+import type {
+  CategoryRow,
+  GoalRow,
+  RecurringRuleRow,
+  TransactionRow,
+  WalletRow,
+} from '../../src/sync/tables';
 import { SheetProvider, ToastProvider } from '../../src/ui/primitives';
 
 const HOUSEHOLD_ID = '22222222-2222-4222-8222-222222222222';
@@ -219,7 +226,7 @@ afterEach(async () => {
 });
 
 describe('Home stage 1', () => {
-  test('renders hero spending for current period only, period day count, and payday/start_day sublines', async () => {
+  test('renders noPlan hero when no budgets exist and stage 2a spending + road when budgets exist, for current period only', async () => {
     await db.wallets.bulkAdd([
       makeWallet('w-bca', 'BCA', 'bank', '500000'),
       makeWallet('w-tunai', 'Tunai', 'cash', '100000'),
@@ -263,16 +270,47 @@ describe('Home stage 1', () => {
     const { rerender } = renderHome();
 
     await waitFor(() => {
-      expect(screen.getByText('Uang keluar Rp200.000')).toBeTruthy();
+      expect(screen.getByText('Rencana belum diisi.')).toBeTruthy();
     });
 
     expect(screen.getByText('Rabu, 9 Des, hari ke-15 dari 30')).toBeTruthy();
     expect(
-      screen.getByText('sejak gajian 25 Nov. Gajian berikutnya 25 Des.'),
+      screen.getByText(
+        'Gajian 25 Des. Isi rencana per kategori supaya tanggal habis bisa dihitung.',
+      ),
     ).toBeTruthy();
     expect(screen.getByText('Tersinkron 07.41')).toBeTruthy();
+    expect(screen.getByText(/Rp200\.000/)).toBeTruthy();
 
-    // 31-day period (25 Dec 2026 -> 24 Jan 2027) and start_day mode
+    // Add a budget so Road and plan summary appear
+    await db.budgets.add({
+      id: 'bud-dapur',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-25T00:00:00.000Z',
+      category_id: 'cat-dapur',
+      period_start: '2026-11-25',
+      amount: '1500000',
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Dengan laju sekarang, rencana cukup sampai gajian.'),
+      ).toBeTruthy();
+    });
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'P' &&
+          el.textContent === 'Uang keluar Rp200.000 dari rencana Rp1.500.000.',
+      ),
+    ).toBeTruthy();
+
+    // 31-day period (25 Dec 2026 -> 24 Jan 2027) and start_day mode with no budget in that period yet -> check start_day copy
+    await db.budgets.clear();
     rerender(
       <ToastProvider position="above-nav">
         <NavigationProvider>
@@ -302,12 +340,14 @@ describe('Home stage 1', () => {
       </ToastProvider>,
     );
 
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Awal periode berikutnya 25 Jan. Isi rencana per kategori supaya tanggal habis bisa dihitung.',
+        ),
+      ).toBeTruthy();
+    });
     expect(screen.getByText('Jumat, 8 Jan, hari ke-15 dari 31')).toBeTruthy();
-    expect(
-      screen.getByText(
-        'sejak awal periode 25 Des. Awal periode berikutnya 25 Jan.',
-      ),
-    ).toBeTruthy();
   });
 
   test('stalled notice for member shows admin name, no repair button, and zero technical terms anywhere', async () => {
@@ -418,6 +458,20 @@ describe('Home stage 1', () => {
       parent_id: null,
       deleted_at: null,
       created_at: '2026-12-09T01:00:00.000Z',
+    });
+
+    await db.categories.add(makeCategory('cat-dapur', 'Dapur', 0));
+    await db.budgets.add({
+      id: 'bud-offline-check',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-25T00:00:00.000Z',
+      category_id: 'cat-dapur',
+      period_start: '2026-11-25',
+      amount: '1000000',
     });
 
     const { container } = renderHome();
@@ -812,5 +866,730 @@ describe('Home stage 1', () => {
     });
     expect(screen.queryByText('Memuat dompet...')).toBeNull();
     expect(screen.queryByText('Memuat catatan...')).toBeNull();
+  });
+});
+
+function makeCategory(
+  id: string,
+  name: string,
+  sortOrder: number,
+  overrides: Partial<CategoryRow> = {},
+): CategoryRow {
+  return {
+    id,
+    household_id: HOUSEHOLD_ID,
+    hlc: '000000000000001-00000-00000000000000000000000000000000',
+    updated_by: ADMIN_ID,
+    deleted_at: null,
+    server_seq: 1,
+    created_at: '2026-11-25T00:00:00.000Z',
+    name,
+    kind: 'expense',
+    parent_id: null,
+    icon: null,
+    group_kind: 'needs',
+    sort_order: sortOrder,
+    ...overrides,
+  };
+}
+
+function makeRule(
+  id: string,
+  name: string,
+  overrides: Partial<RecurringRuleRow> = {},
+): RecurringRuleRow {
+  return {
+    id,
+    household_id: HOUSEHOLD_ID,
+    hlc: '000000000000001-00000-00000000000000000000000000000000',
+    updated_by: ADMIN_ID,
+    deleted_at: null,
+    server_seq: 1,
+    created_at: '2026-11-25T00:00:00.000Z',
+    name,
+    amount: '350000',
+    day_of_month: 27,
+    wallet_id: 'w-bca',
+    category_id: null,
+    is_subscription: false,
+    remaining_count: null,
+    sort_order: 0,
+    ...overrides,
+  };
+}
+
+function makeGoal(
+  id: string,
+  name: string,
+  overrides: Partial<GoalRow> = {},
+): GoalRow {
+  return {
+    id,
+    household_id: HOUSEHOLD_ID,
+    hlc: '000000000000001-00000-00000000000000000000000000000000',
+    updated_by: ADMIN_ID,
+    deleted_at: null,
+    server_seq: 1,
+    created_at: '2026-11-25T00:00:00.000Z',
+    name,
+    kind: 'emergency',
+    target_amount: null,
+    target_months: 6,
+    deadline: null,
+    monthly_contribution: '1000000',
+    opening_amount: '5000000',
+    sort_order: 0,
+    ...overrides,
+  };
+}
+
+describe('Home stage 2a', () => {
+  test('renders all 5 hero states: noPlan with Isi rencana CTA, zero varSpent, enough until payday, outDate with Road aria-label, and left <= 0', async () => {
+    await db.wallets.add(makeWallet('w-bca', 'BCA Kamu', 'bank', '5000000'));
+    await db.categories.bulkAdd([
+      makeCategory('cat-dapur', 'Dapur', 0),
+      makeCategory('cat-jajan', 'Jajan', 1),
+    ]);
+
+    // 1. noPlan -> no road, first notice has primary button "Isi rencana" -> goTab('plan')
+    const { container } = renderHome({ today: '2026-12-08' });
+    await waitFor(() => {
+      expect(screen.getByText('Rencana belum diisi.')).toBeTruthy();
+    });
+    expect(
+      screen.getByText(
+        'Gajian 25 Des. Isi rencana per kategori supaya tanggal habis bisa dihitung.',
+      ),
+    ).toBeTruthy();
+    expect(container.querySelector('.road')).toBeNull();
+
+    const fillPlanBtn = screen.getByRole('button', { name: 'Isi rencana' });
+    expect(fillPlanBtn.classList.contains('primary')).toBe(true);
+    fireEvent.click(fillPlanBtn);
+    expect(screen.getByTestId('nav-state').textContent).toBe('plan:');
+
+    // Return to home tab for remaining states
+    // 2. Plan set, zero variable spent -> "Belum ada uang keluar periode ini."
+    await db.budgets.add({
+      id: 'b-dapur',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-25T00:00:00.000Z',
+      category_id: 'cat-dapur',
+      period_start: '2026-11-25',
+      amount: '2500000',
+    });
+    await db.recurring_rules.add(
+      makeRule('r-listrik', 'Listrik', { day_of_month: 21, amount: '300000' }),
+    );
+
+    const view2 = renderHome({ today: '2026-12-08' });
+    await waitFor(() => {
+      expect(
+        within(view2.container).getByText('Belum ada uang keluar periode ini.'),
+      ).toBeTruthy();
+    });
+    expect(
+      within(view2.container).getByText(
+        'Gajian 25 Des. Catat setiap uang keluar supaya tanggal habis bisa dihitung.',
+      ),
+    ).toBeTruthy();
+    expect(view2.container.querySelector('.road')).not.toBeNull();
+    view2.unmount();
+
+    // 3. Moderate spending -> enough until payday
+    await db.transactions.add(
+      makeTx('tx-low', {
+        occurred_on: '2026-12-05',
+        category_id: 'cat-dapur',
+        amount: '300000',
+      }),
+    );
+
+    const view3 = renderHome({ today: '2026-12-08' });
+    await waitFor(() => {
+      expect(
+        within(view3.container).getByText(
+          'Dengan laju sekarang, rencana cukup sampai gajian.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(within(view3.container).getByText('Gajian 25 Des.')).toBeTruthy();
+    view3.unmount();
+
+    // 4. Faster spending -> outDate 20 Des, Road aria-label has outDate and unpaid bill Listrik
+    await db.transactions.add(
+      makeTx('tx-fast', {
+        occurred_on: '2026-12-07',
+        category_id: 'cat-dapur',
+        amount: '1100000',
+      }),
+    );
+    // varSpent = 1.4jt, unpaidBills = 300k, planTotal = 2.8jt -> left = 1.1jt, rate = 100k/day -> lastDay = 25, outDate = 20 Des, uncovered = 5
+    const view4 = renderHome({ today: '2026-12-08' });
+    await waitFor(() => {
+      expect(
+        within(view4.container).getByText('Rencana belanja habis 20 Des.'),
+      ).toBeTruthy();
+    });
+    expect(
+      within(view4.container).getByText('Gajian 25 Des. Ada 5 hari tanpa rencana.'),
+    ).toBeTruthy();
+
+    const roadImg = within(view4.container).getByRole('img');
+    const roadAria = roadImg.getAttribute('aria-label') ?? '';
+    expect(roadAria).toContain('20 Des');
+    expect(roadAria).toContain('Listrik');
+    expect(
+      within(view4.container).getByText('setelah rencana habis'),
+    ).toBeTruthy();
+    view4.unmount();
+
+    // 5. Exhausted (left <= 0) -> "Rencana belanja sudah habis."
+    await db.transactions.add(
+      makeTx('tx-over', {
+        occurred_on: '2026-12-08',
+        category_id: 'cat-dapur',
+        amount: '1500000',
+      }),
+    );
+    const view5 = renderHome({ today: '2026-12-08' });
+    await waitFor(() => {
+      expect(
+        within(view5.container).getByText('Rencana belanja sudah habis.'),
+      ).toBeTruthy();
+    });
+    expect(
+      within(view5.container).getByText(
+        'Gajian 25 Des. Belanja berikutnya diambil dari cadangan.',
+      ),
+    ).toBeTruthy();
+  });
+
+  test('renders category progress sorted by sortKey descending (excluding 0-plan categories) and Uang kita Tabungan row', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA Kamu', 'bank', '4000000'),
+      makeWallet('w-sav', 'Tabungan', 'savings', '5000000'),
+    ]);
+    await db.goals.add(makeGoal('g-darurat', 'Dana darurat'));
+    await db.categories.bulkAdd([
+      makeCategory('cat-dapur', 'Dapur', 0),
+      makeCategory('cat-jajan', 'Jajan', 1),
+      makeCategory('cat-anak', 'Anak', 2),
+      makeCategory('cat-noplan', 'Tanpa Rencana', 3),
+    ]);
+    await db.budgets.bulkAdd([
+      {
+        id: 'b-dapur',
+        household_id: HOUSEHOLD_ID,
+        hlc: '000000000000001-00000-00000000000000000000000000000000',
+        updated_by: ADMIN_ID,
+        deleted_at: null,
+        server_seq: 1,
+        created_at: '2026-11-25T00:00:00.000Z',
+        category_id: 'cat-dapur',
+        period_start: '2026-11-25',
+        amount: '1500000',
+      },
+      {
+        id: 'b-jajan',
+        household_id: HOUSEHOLD_ID,
+        hlc: '000000000000001-00000-00000000000000000000000000000000',
+        updated_by: ADMIN_ID,
+        deleted_at: null,
+        server_seq: 1,
+        created_at: '2026-11-25T00:00:00.000Z',
+        category_id: 'cat-jajan',
+        period_start: '2026-11-25',
+        amount: '600000',
+      },
+      {
+        id: 'b-anak',
+        household_id: HOUSEHOLD_ID,
+        hlc: '000000000000001-00000-00000000000000000000000000000000',
+        updated_by: ADMIN_ID,
+        deleted_at: null,
+        server_seq: 1,
+        created_at: '2026-11-25T00:00:00.000Z',
+        category_id: 'cat-anak',
+        period_start: '2026-11-25',
+        amount: '450000',
+      },
+    ]);
+    await db.transactions.bulkAdd([
+      makeTx('tx-jajan', {
+        occurred_on: '2026-12-02',
+        category_id: 'cat-jajan',
+        amount: '648000',
+      }),
+      makeTx('tx-dapur', {
+        occurred_on: '2026-12-03',
+        category_id: 'cat-dapur',
+        amount: '820000',
+      }),
+      makeTx('tx-anak', {
+        occurred_on: '2026-12-04',
+        category_id: 'cat-anak',
+        amount: '100000',
+      }),
+      makeTx('tx-save', {
+        kind: 'transfer',
+        occurred_on: '2026-11-25',
+        wallet_id: 'w-bca',
+        to_wallet_id: 'w-sav',
+        goal_id: 'g-darurat',
+        category_id: null,
+        amount: '1900000',
+        note: 'Disisihkan dari gaji',
+      }),
+    ]);
+
+    renderHome({ today: '2026-12-08' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Per kategori, dari yang paling cepat')).toBeTruthy();
+    });
+
+    expect(screen.queryByText('Tanpa Rencana')).toBeNull();
+    expect(screen.getByText('lewat Rp48.000')).toBeTruthy();
+    expect(screen.getByText('Rp120.000 lebih cepat')).toBeTruthy();
+    expect(screen.getByText('sesuai jadwal')).toBeTruthy();
+    expect(
+      screen.getByText('Garis tegak: batas wajar belanja sampai hari ini.'),
+    ).toBeTruthy();
+
+    const catSection = screen
+      .getByText('Per kategori, dari yang paling cepat')
+      .closest('.section')!;
+    const catNames = Array.from(catSection.querySelectorAll('.row .name')).map(
+      (el) => el.textContent,
+    );
+    expect(catNames).toEqual(['Jajan', 'Dapur', 'Anak']);
+    expect(catSection.querySelectorAll('.cbar')).toHaveLength(3);
+    expect(catSection.querySelectorAll('.cbar.over')).toHaveLength(1);
+
+    // Tabungan row in Uang kita (5jt + 1.9jt = 6.9jt, 1.9jt saved this period)
+    const tabunganBtn = screen.getByRole('button', { name: /Tabungan/ });
+    expect(tabunganBtn.textContent).toContain('Rp6.900.000');
+    expect(tabunganBtn.textContent).toContain('Rp1.900.000 disisihkan');
+    fireEvent.click(tabunganBtn);
+    expect(screen.getByTestId('nav-state').textContent).toBe('save:');
+  });
+
+  test('salary reminder opens prefilled income RecordSheet on Sudah masuk and snoozes locally on Belum masuk', async () => {
+    await db.wallets.add(makeWallet('w-bca', 'BCA Kamu', 'bank', '500000'));
+    await db.categories.bulkAdd([
+      makeCategory('cat-dapur', 'Dapur', 0),
+      makeCategory('cat-gaji', 'Gaji', 1, { kind: 'income', group_kind: null }),
+    ]);
+
+    const household = makeHousehold({
+      members: [
+        {
+          userId: ADMIN_ID,
+          displayName: 'Budi',
+          role: 'admin',
+          incomeKind: 'fixed',
+          monthlyAllowance: null,
+          expectedIncome: 8_000_000n,
+        },
+      ],
+    });
+
+    renderHome({ household, today: '2026-11-25' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Gaji biasanya masuk hari ini')).toBeTruthy();
+    });
+    expect(
+      screen.getByText(
+        'Gaji Rp8.000.000 ke BCA Kamu. Kalau sudah masuk, catat sekarang supaya bagian tabungan langsung disisihkan.',
+      ),
+    ).toBeTruthy();
+
+    // "Sudah masuk, catat" opens RecordSheet prefilled with income, Gaji, 8.000.000
+    fireEvent.click(screen.getByRole('button', { name: 'Sudah masuk, catat' }));
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(
+        within(dialog)
+          .getByRole('button', { name: 'Uang masuk' })
+          .getAttribute('aria-pressed'),
+      ).toBe('true');
+      expect(
+        within(dialog)
+          .getByRole('button', { name: 'Gaji' })
+          .getAttribute('aria-pressed'),
+      ).toBe('true');
+    });
+    expect(
+      (within(dialog).getByLabelText('Jumlah') as HTMLInputElement).value,
+    ).toBe('8.000.000');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Batal' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    // "Belum masuk" snoozes per-phone without outbox and shows prototype toast
+    const outboxBefore = await db.outbox.count();
+    fireEvent.click(screen.getByRole('button', { name: 'Belum masuk' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Gaji biasanya masuk hari ini')).toBeNull();
+    });
+    expect(screen.getByRole('status').textContent).toBe(
+      'Diingatkan lagi besok. Catat gaji lewat tombol Catat begitu masuk.',
+    );
+    expect(await db.meta.get('snooze:salary')).toEqual({
+      key: 'snooze:salary',
+      value: '2026-11-25',
+    });
+    expect(await db.outbox.count()).toBe(outboxBefore);
+  });
+
+  test('bill reminder with shortfall shows Kurang Rp..., Pindah uang opens TransferSheet, and Belum snoozes until date changes', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA Kamu', 'bank', '200000'),
+      makeWallet('w-bri', 'BRI Rina', 'bank', '500000'),
+    ]);
+    await db.recurring_rules.add(
+      makeRule('r-listrik', 'Listrik', {
+        day_of_month: 11,
+        amount: '420000',
+        wallet_id: 'w-bca',
+      }),
+    );
+
+    const { rerender } = renderHome({ today: '2026-12-11' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Listrik jatuh tempo hari ini')).toBeTruthy();
+    });
+    expect(
+      screen.getByText(
+        'Rp420.000 dibayar dari BCA Kamu. Saldo BCA Kamu sekarang Rp200.000. Kurang Rp220.000. Pindahkan uang dulu sebelum membayar.',
+      ),
+    ).toBeTruthy();
+
+    // Pindah uang opens TransferSheet
+    fireEvent.click(screen.getByRole('button', { name: 'Pindah uang' }));
+    const transferDialog = screen.getByRole('dialog');
+    expect(
+      within(transferDialog).getByRole('heading', { name: 'Pindah uang' }),
+    ).toBeTruthy();
+    fireEvent.click(within(transferDialog).getByRole('button', { name: 'Batal' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    // Belum hides reminder for today without adding outbox entries
+    const outboxBefore = await db.outbox.count();
+    fireEvent.click(screen.getByRole('button', { name: 'Belum' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('Listrik jatuh tempo hari ini')).toBeNull();
+    });
+    expect(screen.getByRole('status').textContent).toBe(
+      'Diingatkan lagi besok. Listrik belum dibayar.',
+    );
+    expect(await db.meta.get('snooze:bill:r-listrik')).toEqual({
+      key: 'snooze:bill:r-listrik',
+      value: '2026-12-11',
+    });
+    expect(await db.outbox.count()).toBe(outboxBefore);
+
+    // Date advances to next day -> reminder reappears as overdue 1 day
+    rerender(
+      <ToastProvider position="above-nav">
+        <NavigationProvider>
+          <SheetProvider>
+            <div id="app-root" className="app">
+              <main className="view">
+                <Home
+                  household={makeHousehold()}
+                  currentUserId={ADMIN_ID}
+                  db={db}
+                  syncStore={syncStore}
+                  today="2026-12-12"
+                />
+              </main>
+            </div>
+            <NavProbe />
+          </SheetProvider>
+        </NavigationProvider>
+      </ToastProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByText('Listrik lewat jatuh tempo 1 hari'),
+      ).toBeTruthy();
+    });
+  });
+
+  test('Tandai dibayar opens PaySheet, pays bill with remaining toast, Batalkan undoes payment, and last installment shows lunas toast', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA Kamu', 'bank', '2000000'),
+      makeWallet('w-bri', 'BRI Rina', 'bank', '500000'),
+    ]);
+    await db.categories.add(makeCategory('cat-dapur', 'Dapur', 0));
+    await db.budgets.add({
+      id: 'b-dapur',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-25T00:00:00.000Z',
+      category_id: 'cat-dapur',
+      period_start: '2026-11-25',
+      amount: '1500000',
+    });
+    await db.recurring_rules.bulkAdd([
+      makeRule('r-hp', 'Cicilan HP', {
+        day_of_month: 20,
+        amount: '450000',
+        wallet_id: 'w-bca',
+        remaining_count: 5,
+      }),
+      makeRule('r-last', 'Cicilan Terakhir', {
+        day_of_month: 21,
+        amount: '300000',
+        wallet_id: 'w-bri',
+        remaining_count: 1,
+        sort_order: 1,
+      }),
+    ]);
+
+    renderHome({ today: '2026-12-08' });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Tandai dibayar: Cicilan HP' }),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Tandai dibayar: Cicilan HP' }),
+    );
+    const dialog = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(
+        within(dialog).getByRole('heading', { name: 'Bayar Cicilan HP' }),
+      ).toBeTruthy();
+      expect(
+        within(dialog).getByRole('button', { name: 'BCA Kamu' }),
+      ).toBeTruthy();
+    });
+    expect(within(dialog).getByText(/20 Des/)).toBeTruthy();
+    expect(
+      (within(dialog).getByLabelText('Jumlah yang dibayar') as HTMLInputElement)
+        .value,
+    ).toBe('450.000');
+    expect(
+      within(dialog)
+        .getByRole('button', { name: 'BCA Kamu' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    // Empty amount shows prototype validation error
+    fireEvent.change(within(dialog).getByLabelText('Jumlah yang dibayar'), {
+      target: { value: '0' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tandai dibayar' }));
+    expect(within(dialog).getByRole('alert').textContent).toBe(
+      'Tulis jumlahnya dulu.',
+    );
+
+    // Edit amount & submit
+    fireEvent.change(within(dialog).getByLabelText('Jumlah yang dibayar'), {
+      target: { value: '460rb' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tandai dibayar' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    const status = screen.getByRole('status');
+    expect(status.textContent).toContain(
+      'Cicilan HP Rp460.000 tercatat dibayar dari BCA Kamu. Sisa 4 kali.',
+    );
+    expect(
+      screen.queryByRole('button', { name: 'Tandai dibayar: Cicilan HP' }),
+    ).toBeNull();
+    expect((await db.recurring_rules.get('r-hp'))?.remaining_count).toBe(4);
+
+    // Batalkan restores bill to unpaid list and remaining_count back to 5
+    fireEvent.click(within(status).getByRole('button', { name: 'Batalkan' }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Tandai dibayar: Cicilan HP' }),
+      ).toBeTruthy();
+    });
+    expect((await db.recurring_rules.get('r-hp'))?.remaining_count).toBe(5);
+
+    // Paying final installment (remaining_count = 1 -> 0) shows "lunas dan dihapus dari tagihan"
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Tandai dibayar: Cicilan Terakhir' }),
+    );
+    const dialogLast = screen.getByRole('dialog');
+    await waitFor(() => {
+      expect(
+        within(dialogLast).getByRole('heading', {
+          name: 'Bayar Cicilan Terakhir',
+        }),
+      ).toBeTruthy();
+    });
+    fireEvent.click(
+      within(dialogLast).getByRole('button', { name: 'Tandai dibayar' }),
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Cicilan Terakhir lunas dan dihapus dari tagihan.',
+    );
+  });
+
+  test('PaySheet loads rule and due date when opened with ruleId only and falls back to first daily wallet if rule wallet missing', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-tunai', 'Tunai', 'cash', '500000', { sort_order: 0 }),
+      makeWallet('w-bca', 'BCA Kamu', 'bank', '1000000', { sort_order: 1 }),
+    ]);
+    await db.recurring_rules.add(
+      makeRule('r-net', 'Internet', {
+        day_of_month: 27,
+        amount: '350000',
+        wallet_id: 'w-deleted',
+      }),
+    );
+
+    const onClose = vi.fn();
+    render(
+      <ToastProvider position="above-nav">
+        <SheetProvider>
+          <PaySheet
+            ruleId="r-net"
+            household={makeHousehold()}
+            userId={ADMIN_ID}
+            db={db}
+            today="2026-12-08"
+            onClose={onClose}
+          />
+        </SheetProvider>
+      </ToastProvider>,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Bayar Internet' }),
+      ).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Tunai' })).toBeTruthy();
+    });
+    expect(screen.getByText('Jatuh tempo 27 Nov.')).toBeTruthy();
+    expect(
+      (screen.getByLabelText('Jumlah yang dibayar') as HTMLInputElement).value,
+    ).toBe('350.000');
+    expect(
+      screen.getByRole('button', { name: 'Tunai' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tandai dibayar' }));
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Internet Rp350.000 tercatat dibayar dari Tunai.',
+    );
+  });
+
+  test('renders pending income notice with onOpenAlloc and last-day notice only on last day before period_closes', async () => {
+    const onOpenAlloc = vi.fn();
+    const onOpenClosePeriod = vi.fn();
+    await db.wallets.add(makeWallet('w-bca', 'BCA Kamu', 'bank', '1000000'));
+    await db.categories.add(
+      makeCategory('cat-gaji', 'Gaji', 0, { kind: 'income', group_kind: null }),
+    );
+    await db.transactions.add(
+      makeTx('tx-gaji-pending', {
+        kind: 'income',
+        occurred_on: '2026-12-01',
+        amount: '8000000',
+        category_id: 'cat-gaji',
+        note: 'Gaji',
+      }),
+    );
+
+    // Day 29 of 30 (2026-12-23): pending notice shown, last-day notice NOT shown
+    const { rerender } = renderHome({
+      today: '2026-12-23',
+      onOpenAlloc,
+      onOpenClosePeriod,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Rp1.600.000 belum disisihkan')).toBeTruthy();
+    });
+    expect(screen.queryByText('Hari terakhir periode ini')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sisihkan sekarang' }));
+    expect(onOpenAlloc).toHaveBeenCalledWith(
+      'tx-gaji-pending',
+      expect.any(HTMLElement),
+    );
+
+    // Day 30 of 30 (2026-12-24): last-day notice shown
+    rerender(
+      <ToastProvider position="above-nav">
+        <NavigationProvider>
+          <SheetProvider>
+            <div id="app-root" className="app">
+              <main className="view">
+                <Home
+                  household={makeHousehold()}
+                  currentUserId={ADMIN_ID}
+                  db={db}
+                  syncStore={syncStore}
+                  today="2026-12-24"
+                  onOpenAlloc={onOpenAlloc}
+                  onOpenClosePeriod={onOpenClosePeriod}
+                />
+              </main>
+            </div>
+            <NavProbe />
+          </SheetProvider>
+        </NavigationProvider>
+      </ToastProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Hari terakhir periode ini')).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tutup bulan' }));
+    expect(onOpenClosePeriod).toHaveBeenCalledTimes(1);
+
+    // Adding period_closes for nextPayday (2026-12-25) hides last-day notice
+    await db.period_closes.add({
+      id: 'pc-1',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-12-24T23:00:00.000Z',
+      period_start: '2026-12-25',
+      leftover_moved: '0',
+      goal_id: null,
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText('Hari terakhir periode ini')).toBeNull();
+    });
   });
 });

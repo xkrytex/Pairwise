@@ -38,6 +38,9 @@ export type RecordSheetProps = {
   userId: string;
   db?: AppDatabase;
   today?: LocalDate;
+  initialKind?: 'expense' | 'income';
+  initialAmount?: string;
+  initialCategoryId?: string | null;
   onClose: () => void;
 };
 
@@ -247,6 +250,9 @@ export function RecordSheet({
   userId,
   db,
   today,
+  initialKind,
+  initialAmount,
+  initialCategoryId,
   onClose,
 }: RecordSheetProps) {
   const activeDb = db ?? getAppDatabase();
@@ -259,14 +265,19 @@ export function RecordSheet({
     editTx !== null && editTx.kind !== 'expense' && editTx.kind !== 'income';
 
   const currentToday = today ?? todayIn(household.timezone);
-  const initialKind: RecordKind =
-    editTx?.kind === 'income' ? 'income' : 'expense';
+  const resolvedInitialKind: RecordKind = editTx
+    ? editTx.kind === 'income'
+      ? 'income'
+      : 'expense'
+    : (initialKind ?? 'expense');
 
-  const [kind, setKind] = useState<RecordKind>(initialKind);
+  const [kind, setKind] = useState<RecordKind>(resolvedInitialKind);
   const [amountInput, setAmountInput] = useState(() =>
-    editTx ? formatEditableAmount(editTx.amount) : '',
+    editTx ? formatEditableAmount(editTx.amount) : (initialAmount ?? ''),
   );
-  const [pickedCategoryId, setPickedCategoryId] = useState<string | null>(null);
+  const [pickedCategoryId, setPickedCategoryId] = useState<string | null>(() =>
+    editTx ? null : (initialCategoryId ?? null),
+  );
   const [pickedWalletId, setPickedWalletId] = useState<string | null>(null);
   const [noteInput, setNoteInput] = useState(() => editTx?.note ?? '');
   const [occurredOn, setOccurredOn] = useState(

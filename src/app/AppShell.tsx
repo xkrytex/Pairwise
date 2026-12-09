@@ -3,6 +3,7 @@ import type { Household } from '../household/household';
 import { ClosePeriod } from '../screens/ClosePeriod';
 import { History } from '../screens/History';
 import { Home } from '../screens/Home';
+import { Payoff } from '../screens/Payoff';
 import { Plan } from '../screens/Plan';
 import { Savings } from '../screens/Savings';
 import { Settings } from '../screens/Settings';
@@ -89,6 +90,15 @@ function AppShellContent({
       return (
         <ClosePeriod
           early={params.early === '1'}
+          household={household}
+          currentUserId={currentUserId}
+        />
+      );
+    }
+
+    if (topStack === 'payoff') {
+      return (
+        <Payoff
           household={household}
           currentUserId={currentUserId}
         />

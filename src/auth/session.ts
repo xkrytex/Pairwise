@@ -131,6 +131,7 @@ export async function signOut(
     pending: 0,
     lastSyncedAt: null,
     error: null,
+    failingSince: null,
   });
 
   return { ok: true };

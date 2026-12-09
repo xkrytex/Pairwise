@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   onAuthStateChange: vi.fn(),
   loadHousehold: vi.fn(),
+  loadCachedHousehold: vi.fn(),
   createHousehold: vi.fn(),
   createMember: vi.fn(),
   resetMemberPassword: vi.fn(),
@@ -41,6 +42,7 @@ vi.mock('../../src/lib/supabase', () => ({
 
 vi.mock('../../src/household/household', () => ({
   loadHousehold: mocks.loadHousehold,
+  loadCachedHousehold: mocks.loadCachedHousehold,
   createHousehold: mocks.createHousehold,
 }));
 
@@ -126,6 +128,7 @@ beforeEach(() => {
       };
     });
   mocks.loadHousehold.mockReset().mockResolvedValue(null);
+  mocks.loadCachedHousehold.mockReset().mockResolvedValue(null);
   mocks.createHousehold.mockReset().mockResolvedValue('hh-1');
   mocks.createMember.mockReset().mockResolvedValue({
     ok: true,
@@ -183,8 +186,9 @@ describe('App', () => {
     });
 
     expect(
-      screen.getByRole('heading', { name: 'Keluarga Harmoni' }),
+      screen.getByRole('navigation', { name: 'Menu utama' }),
     ).toBeTruthy();
+    expect(screen.getByText('Keluarga Harmoni')).toBeTruthy();
   });
 
   test('never flashes Siapkan Rumah Tangga right after sign-in before loadHousehold settles', async () => {
@@ -243,8 +247,9 @@ describe('App', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByRole('heading', { name: 'Keluarga Satu' }),
+        screen.getByRole('navigation', { name: 'Menu utama' }),
       ).toBeTruthy();
+      expect(screen.getByText('Keluarga Satu')).toBeTruthy();
     });
     expect(mocks.startSession).toHaveBeenCalledTimes(1);
 
@@ -265,9 +270,7 @@ describe('App', () => {
       await Promise.resolve();
     });
 
-    expect(
-      screen.getByRole('heading', { name: 'Keluarga Dua' }),
-    ).toBeTruthy();
+    expect(screen.getByText('Keluarga Dua')).toBeTruthy();
     expect(mocks.startSession).toHaveBeenCalledTimes(2);
   });
 
@@ -303,9 +306,7 @@ describe('App', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(
-        screen.getByRole('heading', { name: 'Keluarga Harmoni' }),
-      ).toBeTruthy();
+      expect(screen.getByText('Keluarga Harmoni')).toBeTruthy();
     });
 
     expect(mocks.startSession).toHaveBeenCalledTimes(1);
@@ -568,10 +569,174 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Coba lagi' }));
 
     await waitFor(() => {
-      expect(
-        screen.getByRole('heading', { name: 'Keluarga Pulih' }),
-      ).toBeTruthy();
+      expect(screen.getByText('Keluarga Pulih')).toBeTruthy();
     });
     expect(mocks.startSession).toHaveBeenCalledTimes(1);
+  });
+
+  test('renders 5-button BottomNav with aria-current="page" on Beranda immediately from cached household with setupDone=true', async () => {
+    const pendingRemote = createDeferred<Household | null>();
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadCachedHousehold.mockResolvedValue(
+      makeHousehold({ settings: { setupDone: true, savePct: 20, windfallPct: 50, periodMode: 'payday' } }),
+    );
+    mocks.loadHousehold.mockReturnValue(pendingRemote.promise);
+
+    const { container } = render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('navigation', { name: 'Menu utama' }),
+      ).toBeTruthy();
+    });
+
+    const nav = screen.getByRole('navigation', { name: 'Menu utama' });
+    const navButtons = Array.from(nav.querySelectorAll('button'));
+    expect(
+      navButtons.map((btn) => btn.getAttribute('aria-label') ?? btn.textContent),
+    ).toEqual(['Beranda', 'Rencana', 'Catat', 'Tabungan', 'Laporan']);
+
+    const berandaBtn = screen.getByRole('button', { name: 'Beranda' });
+    expect(berandaBtn.getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: 'Rencana' }).hasAttribute('aria-current')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Catat' }).id).toBe('catatBtn');
+
+    // Sheet and Toast overlays must render outside #app-root.
+    const appRoot = document.getElementById('app-root');
+    expect(appRoot).not.toBeNull();
+    expect(appRoot?.classList.contains('app')).toBe(true);
+    const toast = container.querySelector('.toast');
+    const sheet = container.querySelector('.sheet');
+    expect(toast).not.toBeNull();
+    expect(sheet).not.toBeNull();
+    expect(appRoot?.contains(toast)).toBe(false);
+    expect(appRoot?.contains(sheet)).toBe(false);
+
+    // Stage 1 placeholder tabs show exact titles and sentences.
+    fireEvent.click(screen.getByRole('button', { name: 'Rencana' }));
+    expect(
+      screen.getByText(
+        'Rencana belanja per kategori hadir di pembaruan berikutnya.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rencana' }).getAttribute('aria-current')).toBe('page');
+    expect(document.title).toBe('Rencana · Pairwise');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tabungan' }));
+    expect(
+      screen.getByText('Tujuan tabungan hadir di pembaruan berikutnya.'),
+    ).toBeTruthy();
+    expect(document.title).toBe('Tabungan · Pairwise');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Laporan' }));
+    expect(
+      screen.getByText('Laporan bulanan hadir di pembaruan berikutnya.'),
+    ).toBeTruthy();
+    expect(document.title).toBe('Laporan · Pairwise');
+
+    // Gear opens stack screen Atur, clearing tab aria-current; pressing Beranda clears stack.
+    fireEvent.click(screen.getByRole('button', { name: 'Atur' }));
+    expect(screen.getByRole('heading', { name: 'Atur' })).toBeTruthy();
+    expect(document.title).toBe('Atur · Pairwise');
+    expect(
+      screen.getByRole('button', { name: 'Laporan' }).hasAttribute('aria-current'),
+    ).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Beranda' }));
+    expect(document.title).toBe('Beranda · Pairwise');
+    expect(
+      screen.getByRole('button', { name: 'Beranda' }).getAttribute('aria-current'),
+    ).toBe('page');
+
+    // Catat opens sheet outside #app-root while setting inert on #app-root.
+    fireEvent.click(screen.getByRole('button', { name: 'Catat' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(appRoot?.hasAttribute('inert')).toBe(true);
+  });
+
+  test('renders Masuk without BottomNav when user has no session', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: null },
+      error: null,
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Masuk' })).toBeTruthy();
+    });
+    expect(screen.queryByRole('navigation')).toBeNull();
+  });
+
+  test('gates setupDone=false to Setup for admin and WaitForAdmin for member without BottomNav', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold.mockResolvedValueOnce(
+      makeHousehold({
+        role: 'admin',
+        settings: {
+          setupDone: false,
+          savePct: 20,
+          windfallPct: 50,
+          periodMode: 'payday',
+        },
+      }),
+    );
+
+    const { unmount } = render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: 'Penyiapan awal' }),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByRole('navigation')).toBeNull();
+    unmount();
+
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-2', email: 'istri@example.com' } } },
+      error: null,
+    });
+    mocks.loadHousehold.mockResolvedValueOnce(
+      makeHousehold({
+        role: 'member',
+        settings: {
+          setupDone: false,
+          savePct: 20,
+          windfallPct: 50,
+          periodMode: 'payday',
+        },
+        members: [
+          {
+            userId: 'user-1',
+            displayName: 'Budi',
+            role: 'admin',
+            incomeKind: 'fixed',
+            monthlyAllowance: null,
+          },
+          {
+            userId: 'user-2',
+            displayName: 'Sari',
+            role: 'member',
+            incomeKind: 'fixed',
+            monthlyAllowance: null,
+          },
+        ],
+      }),
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Admin rumah tangga belum menyelesaikan penyiapan awal.*Budi/),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByRole('navigation')).toBeNull();
   });
 });

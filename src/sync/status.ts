@@ -8,6 +8,7 @@ export type SyncStatus = {
   pending: number;
   lastSyncedAt: string | null;
   error: SyncError['code'] | null;
+  failingSince: string | null;
 };
 
 export type SyncStatusStore = {
@@ -22,6 +23,7 @@ const DEFAULT_STATUS: SyncStatus = {
   pending: 0,
   lastSyncedAt: null,
   error: null,
+  failingSince: null,
 };
 
 function isSameStatus(a: SyncStatus, b: SyncStatus): boolean {
@@ -29,7 +31,8 @@ function isSameStatus(a: SyncStatus, b: SyncStatus): boolean {
     a.state === b.state &&
     a.pending === b.pending &&
     a.lastSyncedAt === b.lastSyncedAt &&
-    a.error === b.error
+    a.error === b.error &&
+    a.failingSince === b.failingSince
   );
 }
 

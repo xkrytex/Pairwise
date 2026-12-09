@@ -1,11 +1,20 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { signOut, startSession, type SessionUser } from './auth/session';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppShell } from './app/AppShell';
+import {
+  getAppDatabase,
+  signOut,
+  startSession,
+  type SessionUser,
+} from './auth/session';
 import { HouseholdSetup } from './dev/HouseholdSetup';
 import { LoginScreen } from './dev/LoginScreen';
-import { SyncBadge } from './dev/SyncBadge';
-import { TestLedger } from './dev/TestLedger';
-import { loadHousehold, type Household } from './household/household';
+import {
+  loadCachedHousehold,
+  loadHousehold,
+  type Household,
+} from './household/household';
 import { getSupabase } from './lib/supabase';
+import { Hero, SheetProvider, ToastProvider } from './ui/primitives';
 
 type HouseholdState = {
   userId: string | null;
@@ -97,6 +106,28 @@ function SignOutSection({ onSignedOut }: SignOutSectionProps) {
   );
 }
 
+function StandaloneFrame({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
+
+  return (
+    <ToastProvider position="top">
+      <SheetProvider>
+        <div id="app-root" className="app">
+          <main className="view">{children}</main>
+        </div>
+      </SheetProvider>
+    </ToastProvider>
+  );
+}
+
 export function App() {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -164,8 +195,36 @@ export function App() {
 
   const fetchAndApplyHousehold = useCallback(
     async (targetUserId: string, requestId: number) => {
+      let hasCached = false;
+      let remoteSettled = false;
+
+      const cachePromise = (async () => {
+        try {
+          const cached = await loadCachedHousehold(getAppDatabase());
+          if (loadRequestRef.current !== requestId || remoteSettled) {
+            return;
+          }
+          if (
+            cached &&
+            (cached.members.length === 0 ||
+              cached.members.some((member) => member.userId === targetUserId))
+          ) {
+            hasCached = true;
+            setHouseholdState({
+              userId: targetUserId,
+              household: cached,
+              error: null,
+            });
+            setHouseholdLoading(false);
+          }
+        } catch {
+          // Offline cache read is best-effort; network load resolves state.
+        }
+      })();
+
       try {
         const loaded = await loadHousehold();
+        remoteSettled = true;
         if (loadRequestRef.current !== requestId) {
           return;
         }
@@ -175,15 +234,22 @@ export function App() {
           error: null,
         });
       } catch {
+        remoteSettled = true;
         if (loadRequestRef.current !== requestId) {
           return;
         }
-        setHouseholdState((prev) => ({
-          userId: targetUserId,
-          household: prev.userId === targetUserId ? prev.household : null,
-          error:
-            'Gagal memuat data rumah tangga. Periksa koneksi lalu coba lagi.',
-        }));
+        await cachePromise;
+        if (loadRequestRef.current !== requestId) {
+          return;
+        }
+        if (!hasCached) {
+          setHouseholdState((prev) => ({
+            userId: targetUserId,
+            household: prev.userId === targetUserId ? prev.household : null,
+            error:
+              'Gagal memuat data rumah tangga. Periksa koneksi lalu coba lagi.',
+          }));
+        }
       } finally {
         if (loadRequestRef.current === requestId) {
           setHouseholdLoading(false);
@@ -250,15 +316,21 @@ export function App() {
 
   if (!authReady) {
     return (
-      <main>
-        <h1>Keuangan Rumah Tangga</h1>
-        <p>Memuat sesi...</p>
-      </main>
+      <StandaloneFrame title="Pairwise">
+        <div className="pad">
+          <h1>Keuangan Rumah Tangga</h1>
+          <p>Memuat sesi...</p>
+        </div>
+      </StandaloneFrame>
     );
   }
 
   if (!user) {
-    return <LoginScreen />;
+    return (
+      <StandaloneFrame title="Masuk · Pairwise">
+        <LoginScreen />
+      </StandaloneFrame>
+    );
   }
 
   const isWaitingForHousehold =
@@ -267,52 +339,87 @@ export function App() {
 
   if (isWaitingForHousehold) {
     return (
-      <main>
-        <h1>Keuangan Rumah Tangga</h1>
-        <p>Memuat rumah tangga...</p>
-      </main>
+      <StandaloneFrame title="Pairwise">
+        <div className="pad">
+          <h1>Keuangan Rumah Tangga</h1>
+          <p>Memuat rumah tangga...</p>
+        </div>
+      </StandaloneFrame>
     );
   }
 
   if (activeHouseholdError && !activeHousehold) {
     return (
-      <main>
-        <h1>Keuangan Rumah Tangga</h1>
-        <p role="alert">{activeHouseholdError}</p>
-        <button type="button" onClick={() => void refreshHousehold()}>
-          Coba lagi
-        </button>
-        <SignOutSection key="error-signout" onSignedOut={handleSignedOut} />
-      </main>
+      <StandaloneFrame title="Pairwise">
+        <div className="pad">
+          <h1>Keuangan Rumah Tangga</h1>
+          <p role="alert">{activeHouseholdError}</p>
+          <button type="button" onClick={() => void refreshHousehold()}>
+            Coba lagi
+          </button>
+          <SignOutSection key="error-signout" onSignedOut={handleSignedOut} />
+        </div>
+      </StandaloneFrame>
     );
   }
 
   if (!activeHousehold) {
     return (
-      <main>
-        <h1>Siapkan Rumah Tangga</h1>
-        <HouseholdSetup
-          household={null}
-          onHouseholdUpdated={refreshHousehold}
-        />
-        <SignOutSection key="setup-signout" onSignedOut={handleSignedOut} />
-      </main>
+      <StandaloneFrame title="Buat rumah tangga · Pairwise">
+        <div className="pad">
+          <h1>Siapkan Rumah Tangga</h1>
+          <HouseholdSetup
+            household={null}
+            onHouseholdUpdated={refreshHousehold}
+          />
+          <SignOutSection key="setup-signout" onSignedOut={handleSignedOut} />
+        </div>
+      </StandaloneFrame>
+    );
+  }
+
+  if (!activeHousehold.settings.setupDone) {
+    if (activeHousehold.role === 'admin') {
+      return (
+        <StandaloneFrame title="Penyiapan awal · Pairwise">
+          <Hero title="Penyiapan awal">
+            <p className="lead">Langkah penyiapan awal.</p>
+          </Hero>
+          <div className="pad">
+            <SignOutSection
+              key="onboarding-signout"
+              onSignedOut={handleSignedOut}
+            />
+          </div>
+        </StandaloneFrame>
+      );
+    }
+
+    const adminName =
+      activeHousehold.members.find((member) => member.role === 'admin')
+        ?.displayName || 'admin';
+
+    return (
+      <StandaloneFrame title="Pairwise">
+        <Hero title="Pairwise">
+          <p className="lead">
+            Admin rumah tangga belum menyelesaikan penyiapan awal. Minta{' '}
+            {adminName} membuka Pairwise.
+          </p>
+        </Hero>
+        <div className="pad">
+          <SignOutSection key="wait-signout" onSignedOut={handleSignedOut} />
+        </div>
+      </StandaloneFrame>
     );
   }
 
   return (
-    <main>
-      <h1>{activeHousehold.name}</h1>
-      <SyncBadge />
-      <HouseholdSetup
-        household={activeHousehold}
-        onHouseholdUpdated={refreshHousehold}
-      />
-      <TestLedger
-        household={activeHousehold}
-        currentUserId={user.id}
-        onSignedOut={handleSignedOut}
-      />
-    </main>
+    <AppShell
+      household={activeHousehold}
+      currentUserId={user.id}
+      onHouseholdUpdated={refreshHousehold}
+      onSignedOut={handleSignedOut}
+    />
   );
 }

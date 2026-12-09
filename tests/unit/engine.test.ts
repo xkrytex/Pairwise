@@ -149,6 +149,7 @@ afterEach(async () => {
     pending: 0,
     lastSyncedAt: null,
     error: null,
+    failingSince: null,
   });
   db.close();
   await db.delete();
@@ -189,6 +190,7 @@ describe('sync status store and error messages', () => {
       pending: 0,
       lastSyncedAt: null,
       error: null,
+      failingSince: null,
     });
 
     const { result } = renderHook(() => useSyncStatus(storeA));
@@ -200,6 +202,7 @@ describe('sync status store and error messages', () => {
         pending: 0,
         lastSyncedAt: '2026-12-07T00:00:00.000Z',
         error: null,
+        failingSince: null,
       });
     });
 
@@ -293,6 +296,7 @@ describe('createSyncEngine', () => {
       pending: 0,
       lastSyncedAt: new Date(BASE_NOW_MS + 500).toISOString(),
       error: null,
+      failingSince: null,
     });
   });
 
@@ -320,6 +324,7 @@ describe('createSyncEngine', () => {
       pending: 1,
       lastSyncedAt: null,
       error: 'CLOCK_AHEAD',
+      failingSince: new Date(BASE_NOW_MS).toISOString(),
     });
     expect(await pendingCount(db)).toBe(1);
     expect(skewedTransport.getApplyCalls()).toHaveLength(1);
@@ -371,6 +376,7 @@ describe('createSyncEngine', () => {
         pending: 1,
         lastSyncedAt: null,
         error: errorCode,
+        failingSince: new Date(BASE_NOW_MS).toISOString(),
       });
       expect(applySpy).toHaveBeenCalledTimes(1);
 
@@ -398,6 +404,7 @@ describe('createSyncEngine', () => {
       pending: 1,
       lastSyncedAt: null,
       error: 'NETWORK',
+      failingSince: new Date(BASE_NOW_MS).toISOString(),
     });
     expect(applySpy).toHaveBeenCalledTimes(1);
 
@@ -557,6 +564,7 @@ describe('createSyncEngine', () => {
       pending: 0,
       lastSyncedAt: null,
       error: null,
+      failingSince: null,
     });
 
     await writeLocal(db, 'wallets', makeWalletInput(), BASE_NOW_MS);
@@ -570,6 +578,7 @@ describe('createSyncEngine', () => {
       pending: 1,
       lastSyncedAt: null,
       error: null,
+      failingSince: null,
     });
 
     setOnlineState(true);
@@ -877,6 +886,7 @@ describe('createSyncEngine', () => {
       pending: 1,
       lastSyncedAt: null,
       error: 'CLOCK_AHEAD',
+      failingSince: new Date(BASE_NOW_MS).toISOString(),
     });
     expect(skewedTransport.getApplyCalls()).toHaveLength(1);
 
@@ -893,6 +903,7 @@ describe('createSyncEngine', () => {
       pending: 1,
       lastSyncedAt: null,
       error: 'CLOCK_AHEAD',
+      failingSince: new Date(BASE_NOW_MS).toISOString(),
     });
     expect(await pendingCount(db)).toBe(1);
 
@@ -936,6 +947,7 @@ describe('createSyncEngine', () => {
       pending: 1,
       lastSyncedAt: null,
       error: 'NETWORK',
+      failingSince: new Date(BASE_NOW_MS).toISOString(),
     });
 
     const remoteWallet = makeRemoteWallet(32, { name: 'Remote Baru' });
@@ -954,6 +966,7 @@ describe('createSyncEngine', () => {
       pending: 1,
       lastSyncedAt: null,
       error: 'NETWORK',
+      failingSince: new Date(BASE_NOW_MS).toISOString(),
     });
 
     // If a second realtime pull itself fails with NETWORK, keep the earlier 2s timer intact.
@@ -1033,6 +1046,7 @@ describe('createSyncEngine', () => {
       pending: 1,
       lastSyncedAt: null,
       error: 'NETWORK',
+      failingSince: new Date(BASE_NOW_MS + 300).toISOString(),
     });
 
     // The 2s backoff timer must still be scheduled and push the pending local write.
@@ -1045,5 +1059,31 @@ describe('createSyncEngine', () => {
     expect(applySpy).toHaveBeenCalledTimes(2);
     expect(await pendingCount(db)).toBe(0);
     expect(statusStore.get().state).toBe('synced');
+  });
+
+  test('sets failingSince on first failure, preserves it across subsequent failures, and clears it on success', async () => {
+    await writeLocal(db, 'wallets', makeWalletInput(), BASE_NOW_MS);
+
+    engine = createSyncEngine({
+      db,
+      transport,
+      statusStore,
+      now: () => Date.now(),
+    });
+
+    const firstFailureIso = new Date(BASE_NOW_MS).toISOString();
+    transport.failNext('NETWORK', 'fail 1');
+    await engine.syncNow();
+    expect(statusStore.get().failingSince).toBe(firstFailureIso);
+
+    transport.failNext('NETWORK', 'fail 2');
+    await vi.advanceTimersByTimeAsync(2_000);
+    await settleSync();
+    expect(statusStore.get().failingSince).toBe(firstFailureIso);
+
+    await vi.advanceTimersByTimeAsync(4_000);
+    await settleSync();
+    expect(statusStore.get().state).toBe('synced');
+    expect(statusStore.get().failingSince).toBeNull();
   });
 });

@@ -98,6 +98,7 @@ beforeEach(() => {
     pending: 0,
     lastSyncedAt: null,
     error: null,
+    failingSince: null,
   });
 });
 
@@ -235,6 +236,7 @@ describe('signOut', () => {
       pending: 3,
       lastSyncedAt: '2026-12-07T00:00:00.000Z',
       error: 'NETWORK',
+      failingSince: '2026-12-07T00:00:00.000Z',
     });
 
     const engine = makeFakeEngine();
@@ -263,6 +265,7 @@ describe('signOut', () => {
       pending: 0,
       lastSyncedAt: null,
       error: null,
+      failingSince: null,
     });
 
     const reopened = createDatabase(dbName);

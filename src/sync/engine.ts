@@ -146,6 +146,7 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
           pending,
           lastSyncedAt: prev.lastSyncedAt,
           error: prev.error,
+          failingSince: prev.failingSince,
         });
         return;
       }
@@ -160,15 +161,21 @@ export function createSyncEngine(deps: SyncEngineDeps): SyncEngine {
         pending,
         lastSyncedAt: new Date(now()).toISOString(),
         error: null,
+        failingSince: null,
       });
     } catch (err) {
       const code = toSyncErrorCode(err);
       const pending = await safePendingCount();
+      const failingSince =
+        statusStore.get().failingSince ??
+        prev.failingSince ??
+        new Date(now()).toISOString();
       syncEpoch += 1;
       statusStore.update({
         state: 'error',
         pending,
         error: code,
+        failingSince,
       });
 
       // Defer retry scheduling only if a coalesced full run will execute right away,

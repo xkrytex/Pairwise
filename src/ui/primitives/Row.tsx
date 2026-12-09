@@ -47,7 +47,9 @@ export function Row({
         {hasRightMeta ? (
           <span>
             {hasRight ? (
-              <span className={cx('amt', 'num', toneClass)}>{right}</span>
+              <>
+                <span className={cx('amt', 'num', toneClass)}>{right}</span>{' '}
+              </>
             ) : null}
             <span className="stat">{rightMeta}</span>
           </span>

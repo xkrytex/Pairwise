@@ -43,6 +43,8 @@ vi.mock('../../src/household/household', async (importOriginal) => {
 });
 
 import { Plan } from '../../src/screens/Plan';
+import { BillSheet } from '../../src/sheets/BillSheet';
+import { CategorySheet } from '../../src/sheets/CategorySheet';
 
 const HOUSEHOLD_ID = '22222222-2222-4222-8222-222222222222';
 const ADMIN_ID = 'user-admin';
@@ -353,17 +355,27 @@ describe('Plan screen and sheets', () => {
       screen.getByText(/Tabungan 20% dari uang masuk\./),
     ).toBeTruthy();
 
-    // Bills & subscriptions
+    // Bills & subscriptions (and accessible name space between right and rightMeta)
     expect(screen.getByText('Tagihan bulanan')).toBeTruthy();
     expect(screen.getByText('Langganan')).toBeTruthy();
     expect(screen.getByText(/Tanggal 27, setiap bulan/)).toBeTruthy();
     expect(screen.getByText('sudah dibayar')).toBeTruthy();
     expect(screen.getByText(/Tanggal 20, sisa 5 kali/)).toBeTruthy();
+    expect(
+      screen.getByRole('button', {
+        name: /Internet Tanggal 27, setiap bulan Rp350\.000 sudah dibayar/,
+      }),
+    ).toBeTruthy();
 
     // Categories are clickable rows without +/- steppers; Jajan spent 520k + 120k = 640k > 600k
     expect(screen.getByText('Belanja harian per kategori')).toBeTruthy();
     expect(screen.getByText(/Sudah keluar Rp640\.000/)).toBeTruthy();
     expect(screen.getByText(/lewat Rp40\.000/)).toBeTruthy();
+    expect(
+      screen.getByRole('button', {
+        name: /Jajan .* Rp600\.000 rencana/,
+      }),
+    ).toBeTruthy();
     expect(document.querySelector('.stepper')).toBeNull();
     expect(screen.queryByRole('button', { name: '+' })).toBeNull();
     expect(screen.queryByRole('button', { name: '−' })).toBeNull();
@@ -934,5 +946,135 @@ describe('Plan screen and sheets', () => {
     expect(
       within(lastDialog).queryByRole('button', { name: 'Hapus kategori' }),
     ).toBeNull();
+  });
+
+  test('BillSheet resolves live daily wallet when submitted before walletsQuery settles and blocks save on query error', async () => {
+    await seedSamplePlanData(db);
+    const household = makeHousehold();
+    const onClose = vi.fn();
+
+    // 1. Submit immediately while walletsQuery is still undefined -> resolves w-bca instead of null
+    const { unmount } = render(
+      <ToastProvider position="above-nav">
+        <SheetProvider>
+          <BillSheet
+            mode={{ new: { isSubscription: false } }}
+            household={household}
+            db={db}
+            today={TODAY}
+            onClose={onClose}
+          />
+        </SheetProvider>
+      </ToastProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('Nama'), {
+      target: { value: 'PAM Cepat' },
+    });
+    fireEvent.change(screen.getByLabelText('Jumlah per bulan'), {
+      target: { value: '120rb' },
+    });
+    fireEvent.change(screen.getByLabelText('Tanggal jatuh tempo'), {
+      target: { value: '8' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah' }));
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    const createdRules = await db.recurring_rules
+      .filter((r) => r.deleted_at === null && r.name === 'PAM Cepat')
+      .toArray();
+    expect(createdRules).toHaveLength(1);
+    expect(createdRules[0].wallet_id).toBe('w-bca');
+    unmount();
+
+    // 2. When walletsQuery errors, submit shows error and does not save
+    vi.spyOn(db.wallets, 'where').mockImplementation(() => {
+      throw new Error('indexeddb failure');
+    });
+    const onCloseError = vi.fn();
+    render(
+      <ToastProvider position="above-nav">
+        <SheetProvider>
+          <BillSheet
+            mode={{ new: { isSubscription: false } }}
+            household={household}
+            db={db}
+            today={TODAY}
+            onClose={onCloseError}
+          />
+        </SheetProvider>
+      </ToastProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Nama')).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText('Nama'), {
+      target: { value: 'Tagihan Gagal' },
+    });
+    fireEvent.change(screen.getByLabelText('Jumlah per bulan'), {
+      target: { value: '50rb' },
+    });
+    fireEvent.change(screen.getByLabelText('Tanggal jatuh tempo'), {
+      target: { value: '5' },
+    });
+
+    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Tambah' }));
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Belum bisa memuat dompet. Coba lagi.',
+      );
+    });
+
+    expect(onCloseError).not.toHaveBeenCalled();
+    const failedRules = await db.recurring_rules
+      .filter((r) => r.deleted_at === null && r.name === 'Tagihan Gagal')
+      .toArray();
+    expect(failedRules).toHaveLength(0);
+  });
+
+  test('CategorySheet preserves existing budget when submitted before useLiveQuery resolves without initialPlan', async () => {
+    await seedSamplePlanData(db);
+    const household = makeHousehold();
+    const jajanCat = await db.categories.get('cat-jajan');
+    expect(jajanCat).toBeDefined();
+    const onClose = vi.fn();
+
+    render(
+      <ToastProvider position="above-nav">
+        <SheetProvider>
+          <CategorySheet
+            mode={{ edit: jajanCat! }}
+            household={household}
+            db={db}
+            today={TODAY}
+            onClose={onClose}
+          />
+        </SheetProvider>
+      </ToastProvider>,
+    );
+
+    // Rename immediately before queryData settles without touching Rencana per periode
+    fireEvent.change(screen.getByLabelText('Nama kategori'), {
+      target: { value: 'Jajan Sore' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }));
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    expect(screen.getByRole('status').textContent).toMatch(
+      /^Rencana Jajan Sore Rp600\.000\./,
+    );
+    const updatedBudgets = await db.budgets
+      .filter((b) => b.deleted_at === null && b.category_id === 'cat-jajan')
+      .toArray();
+    expect(updatedBudgets).toHaveLength(1);
+    expect(updatedBudgets[0].amount).toBe('600000');
   });
 });

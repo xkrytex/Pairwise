@@ -282,9 +282,15 @@ export function CategorySheet({
       return;
     }
 
+    const needsLivePlanLookup =
+      editCategory !== null &&
+      planInput === null &&
+      initialPlan === undefined &&
+      !isReady;
+
     const trimmedPlan = resolvedPlanInput.trim();
     let planAmount = 0n;
-    if (trimmedPlan.length > 0) {
+    if (!needsLivePlanLookup && trimmedPlan.length > 0) {
       const parsed = parseRupiah(trimmedPlan);
       if (parsed === null || parsed < 0n) {
         setError('Jumlah belum terbaca. Contoh: 300rb.');
@@ -377,6 +383,15 @@ export function CategorySheet({
         periodCloses.map((row) => row.period_start),
         currentToday,
       );
+
+      if (needsLivePlanLookup && editCategory) {
+        const liveBudgets = await activeDb.budgets
+          .where('household_id')
+          .equals(household.id)
+          .filter((row) => row.deleted_at === null)
+          .toArray();
+        planAmount = budgetFor(liveBudgets, editCategory.id, period.start);
+      }
 
       await setBudget(
         activeDb,

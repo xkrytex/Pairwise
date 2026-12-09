@@ -259,17 +259,45 @@ export function BillSheet({
       }
     }
 
+    if (walletsQuery?.status === 'error') {
+      setError('Belum bisa memuat dompet. Coba lagi.');
+      return;
+    }
+
     submittingRef.current = true;
     setSubmitting(true);
     setError('');
 
     try {
+      let resolvedWalletId = effectiveWalletId;
+      if (walletsQuery === undefined) {
+        const walletRows = await activeDb.wallets
+          .where('household_id')
+          .equals(household.id)
+          .filter((w) => w.deleted_at === null)
+          .toArray();
+        const liveDaily = sortWallets(walletRows).filter(isDailyWallet);
+        if (
+          pickedWalletId &&
+          liveDaily.some((wallet) => wallet.id === pickedWalletId)
+        ) {
+          resolvedWalletId = pickedWalletId;
+        } else if (
+          editRule?.wallet_id &&
+          liveDaily.some((wallet) => wallet.id === editRule.wallet_id)
+        ) {
+          resolvedWalletId = editRule.wallet_id;
+        } else {
+          resolvedWalletId = liveDaily[0]?.id ?? null;
+        }
+      }
+
       await saveRule(activeDb, household.id, {
         id: editRule?.id,
         name: trimmedName,
         amount: parsedAmount,
         dayOfMonth: parsedDom,
-        walletId: effectiveWalletId,
+        walletId: resolvedWalletId,
         isSubscription: group === 'sub',
         remainingCount: parsedLeft,
       });

@@ -32,6 +32,7 @@ type NavModel = {
   tab: Tab;
   entries: NavEntry[];
   seq: number;
+  rootSeq: number;
 };
 
 type NavStoreSnapshot = {
@@ -45,6 +46,7 @@ type NavHistoryPayload = {
   stack: StackScreen[];
   stackParams: Array<NavParams | undefined>;
   seq?: number;
+  rootSeq?: number;
 };
 
 const TAB_TITLES: Record<Tab, string> = {
@@ -96,6 +98,7 @@ function toHistoryPayload(model: NavModel): NavHistoryPayload {
     stack: model.entries.map((entry) => entry.screen),
     stackParams: model.entries.map((entry) => cloneParams(entry.params)),
     seq: model.seq,
+    rootSeq: model.rootSeq,
   };
 }
 
@@ -112,6 +115,10 @@ function fromHistoryState(
 
   const snapshotSeq =
     typeof nav.seq === 'number' && Number.isInteger(nav.seq) ? nav.seq : null;
+  const snapshotRootSeq =
+    typeof nav.rootSeq === 'number' && Number.isInteger(nav.rootSeq)
+      ? nav.rootSeq
+      : 0;
   const rawParams = Array.isArray(nav.stackParams) ? nav.stackParams : [];
   const entries: NavEntry[] = [];
   for (let i = 0; i < nav.stack.length; i += 1) {
@@ -140,7 +147,12 @@ function fromHistoryState(
   }
 
   return {
-    model: { tab: nav.tab, entries, seq: snapshotSeq ?? 0 },
+    model: {
+      tab: nav.tab,
+      entries,
+      seq: snapshotSeq ?? 0,
+      rootSeq: snapshotRootSeq,
+    },
     seq: snapshotSeq,
   };
 }
@@ -187,9 +199,10 @@ function buildSnapshot(model: NavModel, navVersion: number): NavStoreSnapshot {
 }
 
 function createNavController(initialTab: Tab) {
-  let model: NavModel = { tab: initialTab, entries: [], seq: 0 };
+  let model: NavModel = { tab: initialTab, entries: [], seq: 0, rootSeq: 0 };
   let navVersion = 0;
   let seqCounter = 0;
+  let minValidSeq = 0;
   const pendingBackSeqs: number[] = [];
   let snapshot: NavStoreSnapshot = buildSnapshot(model, navVersion);
   const listeners = new Set<() => void>();
@@ -214,7 +227,8 @@ function createNavController(initialTab: Tab) {
 
   const goTab = (tab: Tab) => {
     const seq = ++seqCounter;
-    const next: NavModel = { tab, entries: [], seq };
+    minValidSeq = seq;
+    const next: NavModel = { tab, entries: [], seq, rootSeq: seq };
     emit(next);
     window.history.replaceState({ pairwiseNav: toHistoryPayload(next) }, '');
   };
@@ -229,9 +243,18 @@ function createNavController(initialTab: Tab) {
       tab: model.tab,
       entries: [...model.entries, entry],
       seq,
+      rootSeq: model.rootSeq,
     };
     emit(next);
-    window.history.pushState({ pairwiseNav: toHistoryPayload(next) }, '');
+    const payload = { pairwiseNav: toHistoryPayload(next) };
+    if (
+      isPlainObject(window.history.state) &&
+      'pairwiseSheet' in window.history.state
+    ) {
+      window.history.replaceState(payload, '');
+    } else {
+      window.history.pushState(payload, '');
+    }
   };
 
   const back = () => {
@@ -240,11 +263,14 @@ function createNavController(initialTab: Tab) {
     }
     const nextEntries = model.entries.slice(0, -1);
     const targetSeq =
-      nextEntries.length > 0 ? nextEntries[nextEntries.length - 1].seq : 0;
+      nextEntries.length > 0
+        ? nextEntries[nextEntries.length - 1].seq
+        : model.rootSeq;
     const next: NavModel = {
       tab: model.tab,
       entries: nextEntries,
       seq: targetSeq,
+      rootSeq: model.rootSeq,
     };
     pendingBackSeqs.push(targetSeq);
     emit(next);
@@ -283,6 +309,22 @@ function createNavController(initialTab: Tab) {
           pendingBackSeqs.splice(idx, 1);
           return;
         }
+        if (parsed.seq < minValidSeq) {
+          const rootModel: NavModel = {
+            tab: model.tab,
+            entries: [],
+            seq: model.rootSeq,
+            rootSeq: model.rootSeq,
+          };
+          window.history.replaceState(
+            { pairwiseNav: toHistoryPayload(rootModel) },
+            '',
+          );
+          if (!isSameModel(rootModel, model)) {
+            emit(rootModel);
+          }
+          return;
+        }
       }
 
       if (isSameModel(parsed.model, model)) {
@@ -295,6 +337,7 @@ function createNavController(initialTab: Tab) {
     window.addEventListener('popstate', handlePopState);
     return () => {
       window.removeEventListener('popstate', handlePopState);
+      pendingBackSeqs.length = 0;
     };
   };
 

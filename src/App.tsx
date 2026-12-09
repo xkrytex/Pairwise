@@ -196,18 +196,17 @@ export function App() {
   const fetchAndApplyHousehold = useCallback(
     async (targetUserId: string, requestId: number) => {
       let hasCached = false;
-      let remoteSettled = false;
+      let remoteSucceeded = false;
 
       const cachePromise = (async () => {
         try {
           const cached = await loadCachedHousehold(getAppDatabase());
-          if (loadRequestRef.current !== requestId || remoteSettled) {
+          if (loadRequestRef.current !== requestId || remoteSucceeded) {
             return;
           }
           if (
             cached &&
-            (cached.members.length === 0 ||
-              cached.members.some((member) => member.userId === targetUserId))
+            cached.members.some((member) => member.userId === targetUserId)
           ) {
             hasCached = true;
             setHouseholdState({
@@ -224,7 +223,7 @@ export function App() {
 
       try {
         const loaded = await loadHousehold();
-        remoteSettled = true;
+        remoteSucceeded = true;
         if (loadRequestRef.current !== requestId) {
           return;
         }
@@ -234,7 +233,6 @@ export function App() {
           error: null,
         });
       } catch {
-        remoteSettled = true;
         if (loadRequestRef.current !== requestId) {
           return;
         }

@@ -280,4 +280,130 @@ describe('useNavigation', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'wallets' })).toBeTruthy();
     expect(document.activeElement).toBe(sheetOpener);
   });
+
+  test('goTab -> push -> back uses rootSeq without popping back to stale pre-goTab stack entries', async () => {
+    const pushStateSpy = vi.spyOn(window.history, 'pushState');
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    const { result } = renderHook(() => useNavigation(), { wrapper });
+
+    act(() => {
+      result.current.push('wallets');
+    });
+    const staleWalletsHistoryState = pushStateSpy.mock.calls[0]?.[0];
+
+    act(() => {
+      result.current.goTab('plan');
+    });
+    const planRootHistoryState = window.history.state;
+    expect(result.current.state).toEqual({ tab: 'plan', stack: [] });
+
+    act(() => {
+      result.current.push('settings');
+    });
+    expect(result.current.state).toEqual({ tab: 'plan', stack: ['settings'] });
+
+    // Programmatic back returns to plan root using rootSeq (and consumes its matching popstate).
+    act(() => {
+      result.current.back();
+    });
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(result.current.state).toEqual({ tab: 'plan', stack: [] });
+
+    act(() => {
+      window.dispatchEvent(
+        new PopStateEvent('popstate', { state: planRootHistoryState }),
+      );
+    });
+    expect(result.current.state).toEqual({ tab: 'plan', stack: [] });
+
+    // Stale pre-goTab stack entry in browser history must never resurrect 'wallets'.
+    act(() => {
+      window.dispatchEvent(
+        new PopStateEvent('popstate', { state: staleWalletsHistoryState }),
+      );
+    });
+    expect(result.current.state).toEqual({ tab: 'plan', stack: [] });
+  });
+
+  test('synchronous closeSheet(); push(...) replaces sheet history slot without calling history.back()', async () => {
+    const backSpy = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
+
+    function SheetPushHarness() {
+      const { state, params, push } = useNavigation();
+      const { openSheet, closeSheet } = useSheet();
+
+      return createElement(
+        'div',
+        { id: 'app-root', className: 'app' },
+        createElement(
+          'main',
+          { className: 'view' },
+          createElement(
+            'div',
+            { 'data-testid': 'nav-state' },
+            `${state.tab}:${state.stack.join(',')}:${params.walletId ?? ''}`,
+          ),
+          createElement(
+            'button',
+            {
+              type: 'button',
+              onClick: (e: { currentTarget: HTMLElement }) =>
+                openSheet(
+                  createElement(
+                    'div',
+                    null,
+                    createElement('h2', { id: 'sheetTitle' }, 'Dompet BCA'),
+                    createElement(
+                      'button',
+                      {
+                        type: 'button',
+                        onClick: () => {
+                          closeSheet();
+                          push('history', { walletId: 'w1' });
+                        },
+                      },
+                      'Lihat catatan',
+                    ),
+                  ),
+                  e.currentTarget,
+                ),
+            },
+            'Buka Dompet Sheet',
+          ),
+        ),
+      );
+    }
+
+    render(
+      createElement(
+        NavigationProvider,
+        null,
+        createElement(SheetProvider, null, createElement(SheetPushHarness)),
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Buka Dompet Sheet' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lihat catatan' }));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(replaceStateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pairwiseNav: expect.objectContaining({
+          tab: 'home',
+          stack: ['history'],
+          stackParams: [{ walletId: 'w1' }],
+        }),
+      }),
+      '',
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('nav-state').textContent).toBe('home:history:w1');
+  });
 });

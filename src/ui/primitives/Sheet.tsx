@@ -335,7 +335,8 @@ export function SheetProvider({ children }: SheetProviderProps) {
   const pendingBacksRef = useRef(0);
 
   const closeInternal = useCallback((fromPopstate: boolean) => {
-    if (activeTokenRef.current === null) {
+    const closingToken = activeTokenRef.current;
+    if (closingToken === null) {
       return;
     }
     activeTokenRef.current = null;
@@ -355,6 +356,16 @@ export function SheetProvider({ children }: SheetProviderProps) {
         return;
       }
       pendingBackCancelRef.current = null;
+      const currentHistoryState = window.history.state;
+      const isSameSheetEntry =
+        currentHistoryState !== null &&
+        typeof currentHistoryState === 'object' &&
+        'pairwiseSheet' in currentHistoryState &&
+        (currentHistoryState as { pairwiseSheet?: unknown }).pairwiseSheet ===
+          closingToken;
+      if (!isSameSheetEntry) {
+        return;
+      }
       pendingBacksRef.current += 1;
       window.history.back();
     });

@@ -739,4 +739,72 @@ describe('App', () => {
     });
     expect(screen.queryByRole('navigation')).toBeNull();
   });
+
+  test('renders cached AppShell when loadHousehold rejects faster than loadCachedHousehold resolves', async () => {
+    const cacheDeferred = createDeferred<Household | null>();
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadCachedHousehold.mockReturnValue(cacheDeferred.promise);
+    mocks.loadHousehold.mockRejectedValue(new Error('offline'));
+
+    render(<App />);
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      cacheDeferred.resolve(
+        makeHousehold({
+          name: 'Keluarga Offline',
+          settings: {
+            setupDone: true,
+            savePct: 20,
+            windfallPct: 50,
+            periodMode: 'payday',
+          },
+        }),
+      );
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('navigation', { name: 'Menu utama' }),
+      ).toBeTruthy();
+    });
+    expect(screen.getByText('Keluarga Offline')).toBeTruthy();
+    expect(
+      screen.queryByText(
+        'Gagal memuat data rumah tangga. Periksa koneksi lalu coba lagi.',
+      ),
+    ).toBeNull();
+  });
+
+  test('ignores cached household that does not list current user in members', async () => {
+    mocks.getSession.mockResolvedValue({
+      data: { session: { user: { id: 'user-1', email: 'suami@example.com' } } },
+      error: null,
+    });
+    mocks.loadCachedHousehold.mockResolvedValue(
+      makeHousehold({
+        name: 'Keluarga Orang Lain',
+        members: [],
+      }),
+    );
+    mocks.loadHousehold.mockRejectedValue(new Error('offline'));
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Gagal memuat data rumah tangga. Periksa koneksi lalu coba lagi.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText('Keluarga Orang Lain')).toBeNull();
+  });
 });

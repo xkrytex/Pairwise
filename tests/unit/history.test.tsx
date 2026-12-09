@@ -597,4 +597,91 @@ describe('History', () => {
       expect(screen.getByText('Gagal memuat catatan')).toBeTruthy();
     });
   });
+
+  test('renders split categories, bill Tagihan, and #tags in rows, and #tag search filters by prefix with .tagsum summary card', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA', 'bank', '1000000'),
+      makeWallet('w-tunai', 'Tunai', 'cash', '500000'),
+    ]);
+    await db.categories.bulkAdd([
+      makeCategory('cat-dapur', 'Dapur'),
+      makeCategory('cat-anak', 'Anak'),
+      makeCategory('cat-lain', 'Lain-lain'),
+    ]);
+    await db.transactions.bulkAdd([
+      makeTx('tx-split-mudik', {
+        occurred_on: '2026-12-09',
+        created_at: '2026-12-09T03:00:00.000Z',
+        amount: '420000',
+        note: 'Belanja perjalanan',
+        splits: [
+          { category_id: 'cat-dapur', amount: '300000' },
+          { category_id: 'cat-anak', amount: '85000' },
+          { category_id: 'cat-lain', amount: '35000' },
+        ],
+        tags: ['mudik2027'],
+      }),
+      makeTx('tx-bill-mudik', {
+        occurred_on: '2026-12-08',
+        created_at: '2026-12-08T02:00:00.000Z',
+        amount: '150000',
+        category_id: 'cat-lain',
+        rule_id: 'rule-tol',
+        note: 'Kartu tol',
+        tags: ['mudik2027', 'tol'],
+      }),
+      makeTx('tx-text-hash-only', {
+        occurred_on: '2026-12-07',
+        created_at: '2026-12-07T02:00:00.000Z',
+        amount: '25000',
+        note: 'Catatan #mudik tanpa label',
+        tags: [],
+      }),
+    ]);
+
+    const { container } = renderHistory();
+
+    await waitFor(() => {
+      expect(screen.getByText('Belanja perjalanan')).toBeTruthy();
+    });
+
+    expect(
+      screen.getByText(
+        'Dapur, Anak, dan 1 lainnya, BCA, Kamu, #mudik2027, 10.00',
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('Tagihan, BCA, Kamu, #mudik2027 #tol, 09.00'),
+    ).toBeTruthy();
+    expect(container.querySelector('.tagsum')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Cari catatan'), {
+      target: { value: '#mudik' },
+    });
+
+    const summaryCard = container.querySelector('.tagsum');
+    expect(summaryCard).not.toBeNull();
+    expect(
+      within(summaryCard as HTMLElement).getByText('Rp570.000'),
+    ).toBeTruthy();
+    expect(
+      within(summaryCard as HTMLElement).getByText(
+        'Total label #mudik dari 2 catatan, semua kategori.',
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText('Belanja perjalanan')).toBeTruthy();
+    expect(screen.getByText('Kartu tol')).toBeTruthy();
+    expect(screen.queryByText('Catatan #mudik tanpa label')).toBeNull();
+
+    // Non-matching tag query hides .tagsum and shows empty filter copy
+    fireEvent.change(screen.getByLabelText('Cari catatan'), {
+      target: { value: '#tidakada' },
+    });
+    expect(container.querySelector('.tagsum')).toBeNull();
+    expect(
+      screen.getByText(
+        'Tidak ada catatan yang cocok dengan "#tidakada". Coba kata lain atau hapus saringan.',
+      ),
+    ).toBeTruthy();
+  });
 });

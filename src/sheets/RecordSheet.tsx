@@ -1,26 +1,45 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getAppDatabase, notifySyncWrite } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import type { Household } from '../household/household';
 import { formatDateLong, todayIn, type LocalDate } from '../lib/dates';
-import { inPeriod, isDailyWallet } from '../lib/ledger';
+import { isDailyWallet } from '../lib/ledger';
 import { formatRupiah, parseRupiah } from '../lib/money';
-import { periodFor } from '../lib/period';
+import { resolvePeriod } from '../lib/period';
+import { budgetFor } from '../lib/plan';
 import {
   getLastWalletId,
   rankCategories,
   restoreTx,
   setLastWalletId,
 } from '../lib/recent';
+import {
+  categoriesLabel,
+  resolveSplit,
+  spentByCategory,
+  splitReading,
+  type SplitInputRow,
+} from '../lib/splits';
+import { parseTags, recentTags, tagTotal } from '../lib/tags';
 import { undoBillPayment } from '../plan/store';
 import { softDelete, writeLocal } from '../sync/local-write';
 import {
   toAmount,
+  type BudgetRow,
   type CategoryRow,
+  type SplitPart,
   type TransactionRow,
   type WalletRow,
 } from '../sync/tables';
+import { Icon } from '../ui/icons';
 import {
   AmountField,
   Chips,
@@ -167,6 +186,33 @@ export function DeleteTxConfirm({
 
 type RecordKind = 'expense' | 'income';
 
+type SplitDraftRow = {
+  key: string;
+  categoryId: string;
+  amountInput: string;
+};
+
+type PendingFocus =
+  | { kind: 'splitSelect'; index: number }
+  | { kind: 'splitAmount'; index: number }
+  | { kind: 'splitAdd' }
+  | { kind: 'splitOn' }
+  | { kind: 'tag' };
+
+function toSplitInputRows(rows: SplitDraftRow[]): SplitInputRow[] {
+  return rows.map((row) => {
+    const trimmed = row.amountInput.trim();
+    if (trimmed.length === 0) {
+      return { categoryId: row.categoryId || null, amount: null };
+    }
+    const parsed = parseRupiah(trimmed);
+    return {
+      categoryId: row.categoryId || null,
+      amount: parsed ?? 0n,
+    };
+  });
+}
+
 type RecordQueryData =
   | {
       status: 'ready';
@@ -265,17 +311,101 @@ function resolveEffectiveCategoryId(
   categories: CategoryRow[],
   pickedCategoryId: string | null,
   editTx: TransactionRow | null,
+  allowEditFallback = true,
 ): string | null {
   if (pickedCategoryId && categories.some((c) => c.id === pickedCategoryId)) {
     return pickedCategoryId;
   }
   if (
+    allowEditFallback &&
     editTx?.category_id &&
     categories.some((c) => c.id === editTx.category_id)
   ) {
     return editTx.category_id;
   }
   return null;
+}
+
+function buildExpenseToast(params: {
+  isEdit: boolean;
+  parsedAmount: bigint;
+  parts: SplitPart[] | null;
+  selectedCategory: CategoryRow | undefined;
+  categoriesById: Map<string, CategoryRow>;
+  spentMap: Map<string, bigint>;
+  budgets: BudgetRow[];
+  periodStart: LocalDate;
+  tags: string[];
+  activeTxs: TransactionRow[];
+}): string {
+  const {
+    isEdit,
+    parsedAmount,
+    parts,
+    selectedCategory,
+    categoriesById,
+    spentMap,
+    budgets,
+    periodStart,
+    tags,
+    activeTxs,
+  } = params;
+
+  if (isEdit) {
+    if (parts) {
+      return `Catatan diubah. Dibagi ke ${parts.length} kategori.`;
+    }
+    if (selectedCategory) {
+      const catSpent = spentMap.get(selectedCategory.id) ?? 0n;
+      return `Catatan diubah. ${selectedCategory.name} periode ini ${formatRupiah(catSpent)}.`;
+    }
+    return 'Catatan diubah.';
+  }
+
+  const tagSuffix =
+    tags.length > 0
+      ? ` Total ${tags.map((tag) => `#${tag} ${formatRupiah(tagTotal(activeTxs, tag))}`).join(', ')}.`
+      : '';
+
+  if (parts) {
+    const names = parts.map(
+      (part) => categoriesById.get(part.category_id)?.name ?? 'Tanpa kategori',
+    );
+    const overMessages: string[] = [];
+    for (const part of parts) {
+      const plan = budgetFor(budgets, part.category_id, periodStart);
+      const spent = spentMap.get(part.category_id) ?? 0n;
+      if (plan > 0n && spent > plan) {
+        const name =
+          categoriesById.get(part.category_id)?.name ?? 'Tanpa kategori';
+        overMessages.push(`${name} lewat ${formatRupiah(spent - plan)}`);
+      }
+    }
+    return (
+      `Tercatat ${formatRupiah(parsedAmount)}, dibagi ke ${categoriesLabel(names)}.` +
+      (overMessages.length > 0
+        ? ` ${overMessages.join(', ')} dari rencana.`
+        : '') +
+      tagSuffix
+    );
+  }
+
+  if (selectedCategory) {
+    const catSpent = spentMap.get(selectedCategory.id) ?? 0n;
+    const catBudget = budgetFor(budgets, selectedCategory.id, periodStart);
+    const planSuffix =
+      catBudget > 0n
+        ? catSpent > catBudget
+          ? `, lewat ${formatRupiah(catSpent - catBudget)} dari rencana.`
+          : ` dari rencana ${formatRupiah(catBudget)}.`
+        : '.';
+    return (
+      `Tercatat ${formatRupiah(parsedAmount)} untuk ${selectedCategory.name}. ${selectedCategory.name} bulan ini ${formatRupiah(catSpent)}${planSuffix}` +
+      tagSuffix
+    );
+  }
+
+  return 'Catatan disimpan.';
 }
 
 export function RecordSheet({
@@ -297,6 +427,13 @@ export function RecordSheet({
   const isEdit = editTx !== null;
   const isUnsupportedEdit =
     editTx !== null && editTx.kind !== 'expense' && editTx.kind !== 'income';
+  const hasInitialSplits =
+    editTx !== null &&
+    editTx.kind === 'expense' &&
+    editTx.splits !== null &&
+    editTx.splits.length >= 2;
+  const hasInitialTags =
+    editTx !== null && editTx.kind === 'expense' && editTx.tags.length > 0;
 
   const currentToday = today ?? todayIn(household.timezone);
   const resolvedInitialKind: RecordKind = editTx
@@ -312,8 +449,23 @@ export function RecordSheet({
   const [pickedCategoryId, setPickedCategoryId] = useState<string | null>(() =>
     editTx ? null : (initialCategoryId ?? null),
   );
+  const [splitRows, setSplitRows] = useState<SplitDraftRow[] | null>(() => {
+    if (!hasInitialSplits || !editTx.splits) {
+      return null;
+    }
+    return editTx.splits.map((part, idx) => ({
+      key: `init-${idx}`,
+      categoryId: part.category_id,
+      amountInput: formatEditableAmount(part.amount),
+    }));
+  });
+  const [collapsedFromSplit, setCollapsedFromSplit] = useState(false);
   const [pickedWalletId, setPickedWalletId] = useState<string | null>(null);
   const [noteInput, setNoteInput] = useState(() => editTx?.note ?? '');
+  const [tagOpen, setTagOpen] = useState<boolean>(hasInitialTags);
+  const [tagInput, setTagInput] = useState<string>(() =>
+    hasInitialTags ? editTx.tags.map((tag) => `#${tag}`).join(' ') : '',
+  );
   const [occurredOn, setOccurredOn] = useState(
     () => editTx?.occurred_on ?? currentToday,
   );
@@ -324,6 +476,12 @@ export function RecordSheet({
   const mountedRef = useRef(true);
   const amountRef = useRef<HTMLInputElement | null>(null);
   const dateRef = useRef<HTMLInputElement | null>(null);
+  const splitOnRef = useRef<HTMLButtonElement | null>(null);
+  const splitAddRef = useRef<HTMLButtonElement | null>(null);
+  const splitSelectRefs = useRef<Array<HTMLSelectElement | null>>([]);
+  const splitAmountRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const tagInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingFocusRef = useRef<PendingFocus | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -331,6 +489,27 @@ export function RecordSheet({
       mountedRef.current = false;
     };
   }, []);
+
+  useLayoutEffect(() => {
+    const next = pendingFocusRef.current;
+    if (!next) {
+      return;
+    }
+    pendingFocusRef.current = null;
+    let target: HTMLElement | null = null;
+    if (next.kind === 'splitSelect') {
+      target = splitSelectRefs.current[next.index] ?? null;
+    } else if (next.kind === 'splitAmount') {
+      target = splitAmountRefs.current[next.index] ?? null;
+    } else if (next.kind === 'splitAdd') {
+      target = splitAddRef.current;
+    } else if (next.kind === 'splitOn') {
+      target = splitOnRef.current;
+    } else if (next.kind === 'tag') {
+      target = tagInputRef.current;
+    }
+    target?.focus();
+  });
 
   const queryData = useLiveQuery(
     async (): Promise<RecordQueryData> => {
@@ -421,9 +600,27 @@ export function RecordSheet({
 
   const effectiveCategoryId = useMemo(
     () =>
-      resolveEffectiveCategoryId(rankedCategories, pickedCategoryId, editTx),
-    [rankedCategories, pickedCategoryId, editTx],
+      resolveEffectiveCategoryId(
+        rankedCategories,
+        pickedCategoryId,
+        editTx,
+        !collapsedFromSplit,
+      ),
+    [rankedCategories, pickedCategoryId, editTx, collapsedFromSplit],
   );
+
+  const recentTagList = useMemo(
+    () => recentTags(transactions, 5),
+    [transactions],
+  );
+
+  const parsedTotalAmount = parseRupiah(amountInput);
+  const splitLiveReading = useMemo(() => {
+    if (splitRows === null) {
+      return '';
+    }
+    return splitReading(parsedTotalAmount, toSplitInputRows(splitRows));
+  }, [parsedTotalAmount, splitRows]);
 
   const dateReading = isValidLocalDate(occurredOn)
     ? formatDateLong(occurredOn)
@@ -455,7 +652,82 @@ export function RecordSheet({
     setKind(nextKind);
     setPickedCategoryId(null);
     setPickedWalletId(null);
+    setSplitRows(null);
+    setCollapsedFromSplit(false);
+    setTagOpen(false);
+    setTagInput('');
     setError('');
+  }
+
+  function handleEnableSplit() {
+    const firstCat = effectiveCategoryId ?? '';
+    setPickedCategoryId(null);
+    setSplitRows([
+      { key: crypto.randomUUID(), categoryId: firstCat, amountInput: '' },
+      { key: crypto.randomUUID(), categoryId: '', amountInput: '' },
+    ]);
+    setError('');
+    pendingFocusRef.current = firstCat
+      ? { kind: 'splitAmount', index: 0 }
+      : { kind: 'splitSelect', index: 0 };
+  }
+
+  function handleCollapseSplit() {
+    if (!splitRows) {
+      return;
+    }
+    const firstCat = splitRows[0]?.categoryId || null;
+    setPickedCategoryId(firstCat);
+    setCollapsedFromSplit(true);
+    setSplitRows(null);
+    setError('');
+    pendingFocusRef.current = { kind: 'splitOn' };
+  }
+
+  function handleAddSplitRow() {
+    if (!splitRows) {
+      return;
+    }
+    pendingFocusRef.current = { kind: 'splitSelect', index: splitRows.length };
+    setSplitRows((prev) =>
+      prev
+        ? [
+            ...prev,
+            { key: crypto.randomUUID(), categoryId: '', amountInput: '' },
+          ]
+        : prev,
+    );
+    if (error) {
+      setError('');
+    }
+  }
+
+  function handleRemoveSplitRow(index: number) {
+    setSplitRows((prev) => {
+      if (!prev || prev.length <= 2) {
+        return prev;
+      }
+      return prev.filter((_, idx) => idx !== index);
+    });
+    pendingFocusRef.current = { kind: 'splitAdd' };
+    if (error) {
+      setError('');
+    }
+  }
+
+  function handleOpenTags() {
+    setTagOpen(true);
+    pendingFocusRef.current = { kind: 'tag' };
+  }
+
+  function handlePickRecentTag(tag: string) {
+    const current = parseTags(tagInput) ?? [];
+    if (!current.includes(tag)) {
+      setTagInput([...current, tag].map((item) => `#${item}`).join(' '));
+    }
+    if (error) {
+      setError('');
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -520,29 +792,68 @@ export function RecordSheet({
       const activeKindCategories = resolvedCategories.filter(
         (c) => c.deleted_at === null && c.kind === kind,
       );
-      const categoryIdToSave = resolveEffectiveCategoryId(
-        activeKindCategories,
-        pickedCategoryId,
-        editTx,
+      const categoriesById = new Map(
+        activeKindCategories.map((c) => [c.id, c]),
       );
 
-      if (kind === 'expense' && !categoryIdToSave) {
-        if (mountedRef.current) {
-          setError('Pilih kategori dulu.');
-        }
-        return;
-      }
+      let partsToSave: SplitPart[] | null = null;
+      let categoryIdToSave: string | null = null;
 
-      if (
-        kind === 'income' &&
-        !isEdit &&
-        activeKindCategories.length > 0 &&
-        !categoryIdToSave
-      ) {
-        if (mountedRef.current) {
-          setError('Pilih jenis uang masuk dulu.');
+      if (kind === 'expense' && splitRows !== null) {
+        const splitInput = toSplitInputRows(splitRows);
+        const splitRes = resolveSplit(
+          parsedAmount,
+          splitInput,
+          (id) => categoriesById.get(id)?.name ?? 'Tanpa kategori',
+        );
+        if (!splitRes.ok) {
+          if (mountedRef.current) {
+            setError(splitRes.message);
+            if (splitRes.focusIndex !== null) {
+              const idx = splitRes.focusIndex;
+              const offending = splitInput[idx];
+              const isDuplicateCat =
+                offending?.categoryId !== null &&
+                splitInput
+                  .slice(0, idx)
+                  .some((prev) => prev.categoryId === offending.categoryId);
+              if (!offending?.categoryId || isDuplicateCat) {
+                splitSelectRefs.current[idx]?.focus();
+              } else {
+                splitAmountRefs.current[idx]?.focus();
+              }
+            }
+          }
+          return;
         }
-        return;
+        partsToSave = splitRes.parts;
+        categoryIdToSave = splitRes.parts[0].category_id;
+      } else {
+        categoryIdToSave = resolveEffectiveCategoryId(
+          activeKindCategories,
+          pickedCategoryId,
+          editTx,
+          !collapsedFromSplit,
+        );
+
+        if (kind === 'expense' && !categoryIdToSave) {
+          if (mountedRef.current) {
+            setError('Pilih kategori dulu.');
+          }
+          return;
+        }
+
+        if (
+          kind === 'income' &&
+          !isEdit &&
+          activeKindCategories.length > 0 &&
+          !categoryIdToSave
+        ) {
+          if (mountedRef.current) {
+            setError('Pilih jenis uang masuk dulu.');
+          }
+          return;
+        }
       }
 
       const resolvedWalletOptions = resolveWalletOptions(
@@ -578,12 +889,39 @@ export function RecordSheet({
         return;
       }
 
+      let tagsToSave: string[] = editTx?.tags ?? [];
+      if (kind === 'expense') {
+        if (tagOpen) {
+          const parsedTags = parseTags(tagInput);
+          if (parsedTags === null) {
+            if (mountedRef.current) {
+              setError(
+                'Label hanya boleh huruf, angka, dan tanda minus, tanpa spasi di tengah. Contoh: mudik2027.',
+              );
+              tagInputRef.current?.focus();
+            }
+            return;
+          }
+          tagsToSave = parsedTags;
+        } else {
+          tagsToSave = [];
+        }
+      }
+
       const selectedWallet = resolvedWalletOptions.find(
         (w) => w.id === walletIdToSave,
       );
-      const selectedCategory = activeKindCategories.find(
-        (c) => c.id === categoryIdToSave,
-      );
+      const selectedCategory =
+        partsToSave === null && categoryIdToSave
+          ? categoriesById.get(categoryIdToSave)
+          : undefined;
+
+      const noteToSave =
+        trimmedNote.length > 0
+          ? trimmedNote
+          : partsToSave !== null
+            ? 'Belanja beberapa kategori'
+            : null;
 
       const savedTx = await writeLocal(activeDb, 'transactions', {
         id: editTx?.id ?? crypto.randomUUID(),
@@ -595,9 +933,12 @@ export function RecordSheet({
         amount: parsedAmount.toString(),
         category_id: categoryIdToSave,
         paid_by: editTx ? (editTx.paid_by ?? userId) : userId,
-        note: trimmedNote.length > 0 ? trimmedNote : null,
-        tags: editTx?.tags ?? [],
+        note: noteToSave,
+        tags: tagsToSave,
         parent_id: editTx?.parent_id ?? null,
+        splits: partsToSave,
+        goal_id: editTx?.goal_id ?? null,
+        rule_id: editTx?.rule_id ?? null,
         deleted_at: null,
         created_at: editTx?.created_at ?? new Date().toISOString(),
       });
@@ -624,29 +965,44 @@ export function RecordSheet({
       }
 
       let toastText: string;
-      if (kind === 'expense' && selectedCategory) {
-        const period = periodFor(household.payday, currentToday);
-        const catPeriodTxs = await activeDb.transactions
-          .where('household_id')
-          .equals(household.id)
-          .filter(
-            (tx) =>
-              tx.kind === 'expense' &&
-              tx.category_id === selectedCategory.id &&
-              inPeriod(tx, period),
-          )
-          .toArray();
+      if (kind === 'expense' && (partsToSave !== null || selectedCategory)) {
+        const [freshTxs, freshBudgets, freshCloses] = await Promise.all([
+          activeDb.transactions
+            .where('household_id')
+            .equals(household.id)
+            .filter((tx) => tx.deleted_at === null)
+            .toArray(),
+          activeDb.budgets
+            .where('household_id')
+            .equals(household.id)
+            .filter((b) => b.deleted_at === null)
+            .toArray(),
+          activeDb.period_closes
+            .where('household_id')
+            .equals(household.id)
+            .filter((pc) => pc.deleted_at === null)
+            .toArray(),
+        ]);
 
-        const catTotal = catPeriodTxs.reduce(
-          (sum, tx) => sum + toAmount(tx.amount),
-          0n,
+        const period = resolvePeriod(
+          household.payday,
+          freshCloses.map((row) => row.period_start),
+          currentToday,
         );
-        const catCount = catPeriodTxs.length;
-        const itemLabel = trimmedNote || selectedCategory.name;
+        const spentMap = spentByCategory(freshTxs, period);
 
-        toastText = isEdit
-          ? `Catatan diubah. ${selectedCategory.name} periode ini ${formatRupiah(catTotal)} dari ${catCount} catatan.`
-          : `${itemLabel} ${formatRupiah(parsedAmount)}. ${selectedCategory.name} periode ini ${formatRupiah(catTotal)} dari ${catCount} catatan.`;
+        toastText = buildExpenseToast({
+          isEdit,
+          parsedAmount,
+          parts: partsToSave,
+          selectedCategory,
+          categoriesById,
+          spentMap,
+          budgets: freshBudgets,
+          periodStart: period.start,
+          tags: tagsToSave,
+          activeTxs: freshTxs,
+        });
       } else {
         toastText = 'Catatan diubah.';
       }
@@ -676,8 +1032,16 @@ export function RecordSheet({
       wallets.find((w) => w.id === editTx.wallet_id)?.name ?? 'dompet';
     const categoryName =
       editTx.kind === 'expense'
-        ? (categories.find((c) => c.id === editTx.category_id)?.name ??
-          'Tanpa kategori')
+        ? editTx.splits && editTx.splits.length >= 2
+          ? categoriesLabel(
+              editTx.splits.map(
+                (part) =>
+                  categories.find((c) => c.id === part.category_id)?.name ??
+                  'Tanpa kategori',
+              ),
+            )
+          : (categories.find((c) => c.id === editTx.category_id)?.name ??
+            'Tanpa kategori')
         : null;
     const itemLabel =
       editTx.note?.trim() ||
@@ -750,21 +1114,130 @@ export function RecordSheet({
         ) : (
           <>
             {kind === 'expense' ? (
-              rankedCategories.length > 0 ? (
-                <Chips
-                  legend="Kategori"
-                  options={rankedCategories.map((c) => ({
-                    value: c.id,
-                    label: c.name,
-                  }))}
-                  value={effectiveCategoryId}
-                  onChange={(next) => {
-                    setPickedCategoryId(next);
-                    if (error) setError('');
-                  }}
-                />
+              splitRows !== null ? (
+                <fieldset className="splitbox" id="splitBox">
+                  <legend>Dibagi ke beberapa kategori</legend>
+                  {splitRows.map((row, index) => (
+                    <div className="srow" key={row.key}>
+                      <select
+                        ref={(el) => {
+                          splitSelectRefs.current[index] = el;
+                        }}
+                        id={`sc${index}`}
+                        aria-label={`Kategori bagian ${index + 1}`}
+                        value={row.categoryId}
+                        onChange={(event) => {
+                          const nextVal = event.target.value;
+                          setSplitRows((prev) =>
+                            prev
+                              ? prev.map((item, idx) =>
+                                  idx === index
+                                    ? { ...item, categoryId: nextVal }
+                                    : item,
+                                )
+                              : prev,
+                          );
+                          if (error) setError('');
+                        }}
+                      >
+                        <option value="">Pilih kategori</option>
+                        {rankedCategories.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.name}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        ref={(el) => {
+                          splitAmountRefs.current[index] = el;
+                        }}
+                        id={`sa${index}`}
+                        className="num"
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        placeholder="Sisanya"
+                        aria-label={`Jumlah bagian ${index + 1}`}
+                        value={row.amountInput}
+                        onChange={(event) => {
+                          const nextVal = event.target.value;
+                          setSplitRows((prev) =>
+                            prev
+                              ? prev.map((item, idx) =>
+                                  idx === index
+                                    ? { ...item, amountInput: nextVal }
+                                    : item,
+                                )
+                              : prev,
+                          );
+                          if (error) setError('');
+                        }}
+                      />
+                      {splitRows.length > 2 ? (
+                        <button
+                          type="button"
+                          className="sdel"
+                          aria-label={`Hapus bagian ${index + 1}`}
+                          onClick={() => handleRemoveSplitRow(index)}
+                        >
+                          <Icon name="trash" />
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                  <p className="read num" id="splitR" aria-live="polite">
+                    {splitLiveReading}
+                  </p>
+                  <div className="btn-row">
+                    <button
+                      ref={splitAddRef}
+                      type="button"
+                      className="secondary sm"
+                      id="splitAdd"
+                      onClick={handleAddSplitRow}
+                    >
+                      Tambah bagian
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary sm"
+                      id="splitOff"
+                      onClick={handleCollapseSplit}
+                    >
+                      Satu kategori saja
+                    </button>
+                  </div>
+                </fieldset>
               ) : (
-                <p className="plain meta">Belum ada kategori pengeluaran.</p>
+                <>
+                  {rankedCategories.length > 0 ? (
+                    <Chips
+                      legend="Kategori"
+                      options={rankedCategories.map((c) => ({
+                        value: c.id,
+                        label: c.name,
+                      }))}
+                      value={effectiveCategoryId}
+                      onChange={(next) => {
+                        setPickedCategoryId(next);
+                        if (error) setError('');
+                      }}
+                    />
+                  ) : (
+                    <p className="plain meta">
+                      Belum ada kategori pengeluaran.
+                    </p>
+                  )}
+                  <button
+                    ref={splitOnRef}
+                    type="button"
+                    className="linkbtn"
+                    id="splitOn"
+                    onClick={handleEnableSplit}
+                  >
+                    Pecah ke beberapa kategori
+                  </button>
+                </>
               )
             ) : rankedCategories.length > 0 ? (
               <Chips
@@ -820,6 +1293,67 @@ export function RecordSheet({
             }}
           />
         </div>
+
+        {kind === 'expense' ? (
+          tagOpen ? (
+            <>
+              <div className="field">
+                <label htmlFor="catat-tag">
+                  Label{' '}
+                  <span className="meta" style={{ display: 'inline' }}>
+                    (boleh kosong)
+                  </span>
+                </label>
+                <input
+                  ref={tagInputRef}
+                  id="catat-tag"
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  placeholder="Misalnya: mudik2027"
+                  aria-describedby="catat-tag-hint"
+                  value={tagInput}
+                  onChange={(event) => {
+                    setTagInput(event.target.value);
+                    if (error) setError('');
+                  }}
+                />
+                <p className="hint" id="catat-tag-hint">
+                  Untuk melacak satu acara lintas kategori, misalnya mudik atau
+                  renovasi. Pisahkan dengan spasi.
+                </p>
+              </div>
+              {recentTagList.length > 0 ? (
+                <div
+                  className="chips"
+                  id="tagRec"
+                  role="group"
+                  aria-label="Label terakhir"
+                >
+                  {recentTagList.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      className="chip"
+                      onClick={() => handlePickRecentTag(tag)}
+                    >
+                      {`#${tag}`}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <button
+              type="button"
+              className="linkbtn"
+              id="tagOn"
+              onClick={handleOpenTags}
+            >
+              Tambah label
+            </button>
+          )
+        ) : null}
 
         <div className="field">
           <label htmlFor="catat-date">Tanggal</label>

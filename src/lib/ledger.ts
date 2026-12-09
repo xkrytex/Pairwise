@@ -6,6 +6,7 @@ import {
 } from '../sync/tables';
 import { formatRupiah } from './money';
 import type { Period } from './period';
+import { categoriesLabel } from './splits';
 
 export type TxView = {
   title: string;
@@ -141,14 +142,27 @@ export function describeTx(tx: TransactionRow, ctx: TxContext): TxView {
   const amt = toAmount(tx.amount);
   const who = formatWho(tx.paid_by, ctx.members, ctx.meId);
   const fromWallet = walletName(ctx.wallets, tx.wallet_id);
+  const tagsLabel =
+    tx.tags.length > 0 ? tx.tags.map((tag) => `#${tag}`).join(' ') : null;
 
   switch (tx.kind) {
     case 'expense': {
-      const catName =
-        activeCategoryName(ctx.categories, tx.category_id) ?? 'Tanpa kategori';
+      const catLabel =
+        tx.rule_id !== null
+          ? 'Tagihan'
+          : tx.splits !== null && tx.splits.length >= 2
+            ? categoriesLabel(
+                tx.splits.map(
+                  (part) =>
+                    activeCategoryName(ctx.categories, part.category_id) ??
+                    'Tanpa kategori',
+                ),
+              )
+            : (activeCategoryName(ctx.categories, tx.category_id) ??
+              'Tanpa kategori');
       return {
-        title: note || catName,
-        meta: joinMeta([catName, fromWallet, who]),
+        title: note || catLabel,
+        meta: joinMeta([catLabel, fromWallet, who, tagsLabel]),
         amount: formatRupiah(amt),
         sign: '-',
       };
@@ -157,7 +171,7 @@ export function describeTx(tx: TransactionRow, ctx: TxContext): TxView {
       const catName = activeCategoryName(ctx.categories, tx.category_id);
       return {
         title: note || catName || 'Uang masuk',
-        meta: joinMeta([`Uang masuk ke ${fromWallet}`, who]),
+        meta: joinMeta([`Uang masuk ke ${fromWallet}`, who, tagsLabel]),
         amount: `+${formatRupiah(amt)}`,
         sign: '+',
       };
@@ -166,7 +180,7 @@ export function describeTx(tx: TransactionRow, ctx: TxContext): TxView {
       const toWallet = walletName(ctx.wallets, tx.to_wallet_id);
       return {
         title: note || 'Pindah uang',
-        meta: joinMeta([`${fromWallet} ke ${toWallet}`, who]),
+        meta: joinMeta([`${fromWallet} ke ${toWallet}`, who, tagsLabel]),
         amount: formatRupiah(amt),
         sign: '',
       };
@@ -175,7 +189,7 @@ export function describeTx(tx: TransactionRow, ctx: TxContext): TxView {
       const sign = amt > 0n ? '+' : amt < 0n ? '-' : '';
       return {
         title: note || 'Koreksi saldo',
-        meta: joinMeta([fromWallet, who]),
+        meta: joinMeta([fromWallet, who, tagsLabel]),
         amount: amt > 0n ? `+${formatRupiah(amt)}` : formatRupiah(amt),
         sign,
       };
@@ -208,6 +222,13 @@ export function matchesFilter(
 
   const q = f.q.trim().toLowerCase();
   if (q.length > 0) {
+    if (q.startsWith('#')) {
+      const prefix = q.replace(/^#+/, '');
+      if (prefix.length === 0) {
+        return tx.tags.length > 0;
+      }
+      return tx.tags.some((tag) => tag.toLowerCase().startsWith(prefix));
+    }
     const haystack =
       `${view.title} ${view.meta} ${view.amount} ${tx.note ?? ''}`.toLowerCase();
     if (!haystack.includes(q)) {

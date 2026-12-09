@@ -1032,19 +1032,13 @@ export function Home({
                     {recentTxs.length > 0 ? (
                       recentTxs.map((tx) => {
                         const view = describeTx(tx, txContext);
-                        const metaPrefix =
-                          tx.kind === 'expense' &&
-                          tx.rule_id !== null &&
-                          tx.category_id === null
-                            ? view.meta.replace(/^Tanpa kategori/, 'Tagihan')
-                            : view.meta;
                         const whenLabel = formatWhenLabel(
                           tx,
                           currentToday,
                           household.timezone,
                         );
                         const meta = [
-                          metaPrefix,
+                          view.meta,
                           whenLabel,
                           unsentTxIds.has(tx.id) ? 'belum terkirim' : null,
                         ]

@@ -24,10 +24,11 @@ import { formatRupiah } from '../lib/money';
 import { periodFor, previousPeriod, type Period } from '../lib/period';
 import { isTxEdited } from '../lib/recent';
 import { TxInfoSheet } from '../sheets/TxInfoSheet';
-import type {
-  CategoryRow,
-  TransactionRow,
-  WalletRow,
+import {
+  toAmount,
+  type CategoryRow,
+  type TransactionRow,
+  type WalletRow,
 } from '../sync/tables';
 import { Card, Hero, Notice, Row, useSheet } from '../ui/primitives';
 
@@ -306,6 +307,25 @@ export function History({
       section.dayGroups.reduce((daySum, group) => daySum + group.items.length, 0),
     0,
   );
+  const tagQuery = trimmedQuery.startsWith('#')
+    ? trimmedQuery.slice(1).replace(/^#+/, '').toLowerCase()
+    : '';
+  const tagSummaryTotal = useMemo(() => {
+    if (!tagQuery || filteredTxCount === 0) {
+      return 0n;
+    }
+    let total = 0n;
+    for (const section of periodSections) {
+      for (const group of section.dayGroups) {
+        for (const { tx } of group.items) {
+          if (tx.kind === 'expense') {
+            total += toAmount(tx.amount);
+          }
+        }
+      }
+    }
+    return total;
+  }, [tagQuery, filteredTxCount, periodSections]);
 
   function handleClearFilter() {
     setQuery('');
@@ -417,7 +437,16 @@ export function History({
                 </>
               )
             ) : (
-              periodSections.map((section, periodIndex) => (
+              <>
+                {tagQuery ? (
+                  <Card padded className="tagsum">
+                    <p className="big num">{formatRupiah(tagSummaryTotal)}</p>
+                    <p className="plain meta">
+                      {`Total label #${tagQuery} dari ${filteredTxCount} catatan, semua kategori.`}
+                    </p>
+                  </Card>
+                ) : null}
+                {periodSections.map((section, periodIndex) => (
                 <div key={section.period.start}>
                   {periodIndex > 0 ? (
                     <h2 className="sh" style={{ marginTop: '1.5rem' }}>
@@ -482,7 +511,8 @@ export function History({
                     </p>
                   ) : null}
                 </div>
-              ))
+              ))}
+              </>
             )}
 
             <div className="btn-row" style={{ marginTop: '1.25rem' }}>

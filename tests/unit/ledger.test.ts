@@ -278,6 +278,8 @@ describe('describeTx', () => {
       ]),
       categories: new Map([
         ['cat-dapur', makeCategory('cat-dapur', 'Dapur')],
+        ['cat-anak', makeCategory('cat-anak', 'Anak')],
+        ['cat-lain', makeCategory('cat-lain', 'Lain-lain')],
         [
           'cat-del',
           makeCategory('cat-del', 'Kategori Lama', {
@@ -438,6 +440,91 @@ describe('describeTx', () => {
       sign: '',
     });
   });
+
+  test('formats split expense with categoriesLabel for 2 and 3+ parts, bill expense with Tagihan, and appends #tags to meta', () => {
+    const ctx = makeContext();
+
+    const splitTwo = describeTx(
+      makeTx('tx-split-2', {
+        kind: 'expense',
+        wallet_id: 'w-tunai',
+        category_id: 'cat-dapur',
+        paid_by: 'me',
+        amount: '100000',
+        note: 'Indomaret',
+        splits: [
+          { category_id: 'cat-dapur', amount: '60000' },
+          { category_id: 'cat-anak', amount: '40000' },
+        ],
+      }),
+      ctx,
+    );
+    expect(splitTwo).toEqual({
+      title: 'Indomaret',
+      meta: 'Dapur dan Anak, Tunai, Kamu',
+      amount: 'Rp100.000',
+      sign: '-',
+    });
+
+    const splitThree = describeTx(
+      makeTx('tx-split-3', {
+        kind: 'expense',
+        wallet_id: 'w-bca',
+        category_id: 'cat-dapur',
+        paid_by: 'me',
+        amount: '420000',
+        note: 'Belanja bulanan',
+        splits: [
+          { category_id: 'cat-dapur', amount: '300000' },
+          { category_id: 'cat-anak', amount: '85000' },
+          { category_id: 'cat-lain', amount: '35000' },
+        ],
+        tags: ['mudik2027', 'renov-dapur'],
+      }),
+      ctx,
+    );
+    expect(splitThree).toEqual({
+      title: 'Belanja bulanan',
+      meta: 'Dapur, Anak, dan 1 lainnya, BCA, Kamu, #mudik2027 #renov-dapur',
+      amount: 'Rp420.000',
+      sign: '-',
+    });
+
+    const billTx = describeTx(
+      makeTx('tx-bill', {
+        kind: 'expense',
+        wallet_id: 'w-bca',
+        category_id: 'cat-lain',
+        rule_id: 'rule-internet',
+        paid_by: 'me',
+        amount: '350000',
+        note: 'Internet',
+        tags: ['rutin'],
+      }),
+      ctx,
+    );
+    expect(billTx).toEqual({
+      title: 'Internet',
+      meta: 'Tagihan, BCA, Kamu, #rutin',
+      amount: 'Rp350.000',
+      sign: '-',
+    });
+
+    const taggedTransfer = describeTx(
+      makeTx('tx-xfer-tag', {
+        kind: 'transfer',
+        wallet_id: 'w-bca',
+        to_wallet_id: 'w-tunai',
+        category_id: null,
+        paid_by: 'rina',
+        amount: '200000',
+        note: 'Bekal jalan',
+        tags: ['mudik2027'],
+      }),
+      ctx,
+    );
+    expect(taggedTransfer.meta).toBe('BCA ke Tunai, Rina, #mudik2027');
+  });
 });
 
 describe('matchesFilter', () => {
@@ -507,5 +594,32 @@ describe('matchesFilter', () => {
     expect(matchesFilter(xfer, view, { q: '', type: 'all', walletId: 'w-bca' })).toBe(true);
     expect(matchesFilter(xfer, view, { q: '', type: 'all', walletId: 'w-tunai' })).toBe(true);
     expect(matchesFilter(xfer, view, { q: '', type: 'all', walletId: 'w-ovo' })).toBe(false);
+  });
+
+  test('matches # queries by tag prefix only (never free-text note substring)', () => {
+    const tagged = makeTx('t-tag', {
+      note: 'Tiket kereta',
+      tags: ['mudik2027', 'lebaran'],
+    });
+    const noteWithHash = makeTx('t-note-only', {
+      note: 'Belanja #mudik di pasar',
+      tags: [],
+    });
+    const untagged = makeTx('t-plain', {
+      note: 'Sayur',
+      tags: [],
+    });
+
+    const taggedView = describeTx(tagged, ctx);
+    const noteWithHashView = describeTx(noteWithHash, ctx);
+    const untaggedView = describeTx(untagged, ctx);
+
+    expect(matchesFilter(tagged, taggedView, { q: '#mudik', type: 'all', walletId: null })).toBe(true);
+    expect(matchesFilter(tagged, taggedView, { q: '  #Mudik ', type: 'all', walletId: null })).toBe(true);
+    expect(matchesFilter(tagged, taggedView, { q: '#leb', type: 'all', walletId: null })).toBe(true);
+    expect(matchesFilter(tagged, taggedView, { q: '#other', type: 'all', walletId: null })).toBe(false);
+    expect(matchesFilter(noteWithHash, noteWithHashView, { q: '#mudik', type: 'all', walletId: null })).toBe(false);
+    expect(matchesFilter(tagged, taggedView, { q: '#', type: 'all', walletId: null })).toBe(true);
+    expect(matchesFilter(untagged, untaggedView, { q: '#', type: 'all', walletId: null })).toBe(false);
   });
 });

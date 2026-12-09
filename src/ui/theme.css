@@ -188,6 +188,17 @@ h1, h2, .headline, .big { text-wrap: balance; }
 .danger-quiet { width: 100%; min-height: 3rem; margin-top: 1.25rem; display: flex; align-items: center; justify-content: center; gap: .5rem; border: 1px solid var(--line); border-radius: .875rem; background: transparent; color: var(--red); font-weight: 700; padding: .5rem 1rem; }
 .danger-quiet svg { width: 1.25rem; height: 1.25rem; flex: none; }
 .danger-quiet[hidden] { display: none; }
+.linkbtn { display: inline-flex; align-items: center; min-height: 2.75rem; padding: 0; margin: -.25rem 0 .75rem; border: 0; background: none; color: var(--brand-text); font-weight: 700; text-decoration: underline; text-underline-offset: .2em; }
+.splitbox { border: 1px solid var(--line); border-radius: .875rem; padding: .75rem .875rem .25rem; margin: 0 0 .75rem; min-width: 0; }
+.splitbox legend { font-weight: 700; padding: 0 .25rem; }
+.srow { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; gap: .5rem; margin-bottom: .5rem; align-items: center; }
+.srow select, .srow input { min-height: 2.75rem; width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: .625rem; padding: .5rem .625rem; background: var(--surface); color: var(--ink); font: inherit; }
+.srow input { font-weight: 700; }
+.sdel { width: 2.75rem; height: 2.75rem; border: 0; border-radius: .625rem; background: none; color: var(--muted); display: grid; place-items: center; }
+.sdel svg { width: 1.25rem; height: 1.25rem; }
+.splitbox .read { margin: .25rem 0 .5rem; }
+.tagsum { margin-bottom: 1rem; padding-top: .75rem; padding-bottom: .75rem; }
+[data-theme="dark"] .srow select, [data-theme="dark"] .srow input { background: #120E19; border-color: #352C47; }
 .edit-btn { width: 2.75rem; height: 2.75rem; flex: none; border: 0; border-radius: 50%; background: var(--brand-soft); color: var(--brand-text); display: inline-grid; place-items: center; }
 .edit-btn svg { width: 1.25rem; height: 1.25rem; }
 .row.more .name { color: var(--brand-text); }
@@ -327,6 +338,8 @@ h1, h2, .headline, .big { text-wrap: balance; }
   .olist > li { grid-template-columns: 1fr; }
   .sync { white-space: normal; }
   .stepper output { grid-column: 1 / -1; grid-row: 1; }
+  .srow { grid-template-columns: 1fr auto; }
+  .srow select { grid-column: 1 / -1; }
   .notice .btn-row > * { white-space: normal; }
 }
 

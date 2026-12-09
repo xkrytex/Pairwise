@@ -7,13 +7,20 @@ import { formatDateLong, formatTime, type LocalDate } from '../lib/dates';
 import { describeTx, type TxContext } from '../lib/ledger';
 import { formatRupiah } from '../lib/money';
 import { isTxEdited } from '../lib/recent';
+import { categoriesLabel } from '../lib/splits';
 import {
   toAmount,
   type CategoryRow,
   type TransactionRow,
   type WalletRow,
 } from '../sync/tables';
-import { DangerQuiet, SHEET_TITLE_ID, useSheet } from '../ui/primitives';
+import {
+  Card,
+  DangerQuiet,
+  Row,
+  SHEET_TITLE_ID,
+  useSheet,
+} from '../ui/primitives';
 import { DeleteTxConfirm, RecordSheet } from './RecordSheet';
 
 export type TxInfoSheetProps = {
@@ -141,17 +148,39 @@ export function TxInfoSheet({
       : 'dompet terhapus';
   }
 
+  const splitItems = useMemo(() => {
+    if (
+      currentTx.kind !== 'expense' ||
+      currentTx.splits === null ||
+      currentTx.splits.length < 2
+    ) {
+      return [];
+    }
+    return currentTx.splits.map((part) => {
+      const cat = categoryMap.get(part.category_id);
+      return {
+        categoryId: part.category_id,
+        name: cat && cat.deleted_at === null ? cat.name : 'Tanpa kategori',
+        amount: toAmount(part.amount),
+      };
+    });
+  }, [currentTx, categoryMap]);
+
   const category = currentTx.category_id
     ? categoryMap.get(currentTx.category_id)
     : undefined;
   const categoryLabel =
-    currentTx.kind === 'expense'
-      ? category && category.deleted_at === null
-        ? category.name
-        : 'Tanpa kategori'
-      : category && category.deleted_at === null
-        ? category.name
-        : null;
+    splitItems.length > 0
+      ? categoriesLabel(splitItems.map((item) => item.name))
+      : currentTx.kind === 'expense'
+        ? currentTx.rule_id !== null
+          ? 'Tagihan'
+          : category && category.deleted_at === null
+            ? category.name
+            : 'Tanpa kategori'
+        : category && category.deleted_at === null
+          ? category.name
+          : null;
 
   const walletLabel =
     currentTx.kind === 'transfer'
@@ -254,6 +283,12 @@ export function TxInfoSheet({
           ) : null}
           <dt>Waktu</dt>
           <dd>{whenText}</dd>
+          {currentTx.tags.length > 0 ? (
+            <>
+              <dt>Label</dt>
+              <dd>{currentTx.tags.map((tag) => `#${tag}`).join(' ')}</dd>
+            </>
+          ) : null}
           {statusParts.length > 0 ? (
             <>
               <dt>Status</dt>
@@ -262,6 +297,18 @@ export function TxInfoSheet({
           ) : null}
         </dl>
       )}
+
+      {queryData?.status !== 'error' && splitItems.length > 0 ? (
+        <Card style={{ marginTop: '.75rem' }}>
+          {splitItems.map((item, idx) => (
+            <Row
+              key={`${item.categoryId}-${idx}`}
+              title={item.name}
+              right={formatRupiah(item.amount)}
+            />
+          ))}
+        </Card>
+      ) : null}
 
       {currentTx.kind === 'adjustment' ? (
         <p className="plain meta" style={{ marginTop: '.75rem' }}>

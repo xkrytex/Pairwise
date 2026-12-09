@@ -5,6 +5,7 @@ import {
   type SyncedTable,
 } from '../../src/sync/tables';
 import {
+  MONEY_COLUMNS_BY_TABLE,
   SyncError,
   type SyncErrorCode,
   type SyncTransport,
@@ -47,11 +48,10 @@ function normalizeServerRow(
     created_at: row.created_at ?? '2026-12-07T00:00:00.000Z',
   };
 
-  if (table === 'wallets' && normalized.opening_balance !== undefined) {
-    normalized.opening_balance = String(normalized.opening_balance);
-  }
-  if (table === 'transactions' && normalized.amount !== undefined) {
-    normalized.amount = String(normalized.amount);
+  for (const column of MONEY_COLUMNS_BY_TABLE[table]) {
+    if (normalized[column] !== undefined && normalized[column] !== null) {
+      normalized[column] = String(normalized[column]);
+    }
   }
 
   return normalized as SyncRow;
@@ -61,7 +61,11 @@ export class FakeTransport implements SyncTransport {
   private readonly tables: Record<SyncedTable, Map<string, SyncRow>> = {
     wallets: new Map(),
     categories: new Map(),
+    goals: new Map(),
+    recurring_rules: new Map(),
     transactions: new Map(),
+    budgets: new Map(),
+    period_closes: new Map(),
   };
 
   private seq = 0;

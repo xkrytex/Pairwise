@@ -88,6 +88,9 @@ function makeTx(
     note: null,
     tags: [],
     parent_id: null,
+    splits: null,
+    goal_id: null,
+    rule_id: null,
     ...overrides,
   };
 }

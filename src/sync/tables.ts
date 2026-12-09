@@ -1,4 +1,14 @@
-export const SYNCED_TABLES = ['wallets', 'categories', 'transactions'] as const;
+import type { LocalDate } from '../lib/dates';
+
+export const SYNCED_TABLES = [
+  'wallets',
+  'categories',
+  'goals',
+  'recurring_rules',
+  'transactions',
+  'budgets',
+  'period_closes',
+] as const;
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number];
 
@@ -23,7 +33,8 @@ export type WalletKind =
   | 'receivable'
   | 'debt'
   | 'arisan'
-  | 'holding';
+  | 'holding'
+  | 'savings';
 
 export type WalletRow = SyncMetaColumns & {
   name: string;
@@ -49,7 +60,36 @@ export type CategoryRow = SyncMetaColumns & {
   sort_order: number;
 };
 
+export type GoalKind = 'emergency' | 'regular';
+
+export type GoalRow = SyncMetaColumns & {
+  name: string;
+  kind: GoalKind;
+  target_amount: string | null;
+  target_months: number | null;
+  deadline: string | null;
+  monthly_contribution: string;
+  opening_amount: string;
+  sort_order: number;
+};
+
+export type RecurringRuleRow = SyncMetaColumns & {
+  name: string;
+  amount: string;
+  day_of_month: number;
+  wallet_id: string | null;
+  category_id: string | null;
+  is_subscription: boolean;
+  remaining_count: number | null;
+  sort_order: number;
+};
+
 export type TransactionKind = 'income' | 'expense' | 'transfer' | 'adjustment';
+
+export type SplitPart = {
+  category_id: string;
+  amount: string;
+};
 
 export type TransactionRow = SyncMetaColumns & {
   kind: TransactionKind;
@@ -62,17 +102,43 @@ export type TransactionRow = SyncMetaColumns & {
   note: string | null;
   tags: string[];
   parent_id: string | null;
+  splits: SplitPart[] | null;
+  goal_id: string | null;
+  rule_id: string | null;
+};
+
+export type BudgetRow = SyncMetaColumns & {
+  category_id: string;
+  period_start: LocalDate;
+  amount: string;
+};
+
+export type PeriodCloseRow = SyncMetaColumns & {
+  period_start: LocalDate;
+  leftover_moved: string;
+  goal_id: string | null;
 };
 
 export type TableRowMap = {
   wallets: WalletRow;
   categories: CategoryRow;
+  goals: GoalRow;
+  recurring_rules: RecurringRuleRow;
   transactions: TransactionRow;
+  budgets: BudgetRow;
+  period_closes: PeriodCloseRow;
 };
 
 export type RowFor<T extends SyncedTable> = TableRowMap[T];
 
-export type SyncRow = WalletRow | CategoryRow | TransactionRow;
+export type SyncRow =
+  | WalletRow
+  | CategoryRow
+  | GoalRow
+  | RecurringRuleRow
+  | TransactionRow
+  | BudgetRow
+  | PeriodCloseRow;
 
 const AMOUNT_PATTERN = /^-?\d+$/;
 

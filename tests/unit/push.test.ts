@@ -195,6 +195,75 @@ describe('pushPending', () => {
     expect(await pendingCount(db)).toBe(0);
   });
 
+  test('pushes goals and recurring_rules before transactions in one round', async () => {
+    const walletId = '11111111-1111-4111-8111-111111111111';
+    const categoryId = '33333333-3333-4333-8333-333333333333';
+    const goalId = '55555555-5555-4555-8555-555555555555';
+    const ruleId = '66666666-6666-4666-8666-666666666666';
+    const txId = '44444444-4444-4444-8444-444444444445';
+
+    await writeLocal(
+      db,
+      'transactions',
+      makeTransactionInput({
+        id: txId,
+        wallet_id: walletId,
+        category_id: categoryId,
+        goal_id: goalId,
+        rule_id: ruleId,
+      }),
+      BASE_NOW_MS,
+    );
+    await writeLocal(
+      db,
+      'recurring_rules',
+      {
+        id: ruleId,
+        household_id: HOUSEHOLD_ID,
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        name: 'Internet Rumah',
+        amount: '350000',
+        day_of_month: 20,
+        wallet_id: walletId,
+        category_id: categoryId,
+        is_subscription: false,
+        remaining_count: null,
+        sort_order: 0,
+      },
+      BASE_NOW_MS + 10,
+    );
+    await writeLocal(
+      db,
+      'goals',
+      {
+        id: goalId,
+        household_id: HOUSEHOLD_ID,
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        name: 'Dana Darurat',
+        kind: 'emergency',
+        target_amount: null,
+        target_months: 6,
+        deadline: null,
+        monthly_contribution: '1000000',
+        opening_amount: '5000000',
+        sort_order: 0,
+      },
+      BASE_NOW_MS + 20,
+    );
+
+    const result = await pushPending(db, transport);
+
+    expect(result).toEqual({ sent: 3 });
+    expect(transport.getApplyCalls().map((call) => call.table)).toEqual([
+      'goals',
+      'recurring_rules',
+      'transactions',
+    ]);
+    expect(await pendingCount(db)).toBe(0);
+  });
+
   test('deduplicates repeated local edits per rowId and sends latest row once', async () => {
     const id = '11111111-1111-4111-8111-111111111111';
     await writeLocal(db, 'wallets', makeWalletInput({ id, name: 'Pertama' }), BASE_NOW_MS);

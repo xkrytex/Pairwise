@@ -281,6 +281,9 @@ describe('RecordSheet', () => {
       note: 'Beras',
       tags: [],
       parent_id: null,
+      splits: null,
+      goal_id: null,
+      rule_id: null,
     });
 
     renderInsideProviders(
@@ -415,6 +418,9 @@ describe('RecordSheet', () => {
       note: null,
       tags: [],
       parent_id: null,
+      splits: null,
+      goal_id: null,
+      rule_id: null,
     });
 
     const firstRender = renderInsideProviders(

@@ -1,15 +1,26 @@
 import Dexie, { type Table, type Transaction } from 'dexie';
 import type { AppDatabase } from '../db/database';
 import { formatHlc, tick, type HlcState } from './hlc';
-import type { RowFor, SyncedTable } from './tables';
+import type { RowFor, SyncedTable, TransactionRow } from './tables';
 
 const DEVICE_ID_KEY = 'deviceId';
 const HLC_STATE_KEY = 'hlcState';
 
-export type LocalWriteInput<T extends SyncedTable> = Omit<
+type BaseWriteInput<T extends SyncedTable> = Omit<
   RowFor<T>,
   'hlc' | 'updated_by' | 'server_seq'
 >;
+
+type OptionalTransactionPlanFields = {
+  splits?: TransactionRow['splits'];
+  goal_id?: TransactionRow['goal_id'];
+  rule_id?: TransactionRow['rule_id'];
+};
+
+export type LocalWriteInput<T extends SyncedTable> = T extends 'transactions'
+  ? Omit<BaseWriteInput<'transactions'>, 'splits' | 'goal_id' | 'rule_id'> &
+      OptionalTransactionPlanFields
+  : BaseWriteInput<T>;
 
 function syncedTable<T extends SyncedTable>(
   db: AppDatabase,
@@ -52,7 +63,7 @@ async function writeRowInTx<T extends SyncedTable>(
   db: AppDatabase,
   targetTable: Table<RowFor<T>, string>,
   table: T,
-  row: LocalWriteInput<T>,
+  row: LocalWriteInput<T> | RowFor<T>,
   nowMs: number,
   existingRow?: RowFor<T>,
 ): Promise<RowFor<T>> {
@@ -71,18 +82,30 @@ async function writeRowInTx<T extends SyncedTable>(
   const createdAt = existing
     ? existing.created_at
     : new Date(nextState.wallMs).toISOString();
-  const fullRow = {
+  let fullRow: Record<string, unknown> = {
     ...row,
     created_at: createdAt,
     hlc,
     updated_by: existing?.updated_by ?? null,
     server_seq: existing?.server_seq ?? 0,
-  } as RowFor<T>;
+  };
 
-  await targetTable.put(fullRow);
+  if (table === 'transactions') {
+    const txInput = row as LocalWriteInput<'transactions'>;
+    const existingTx = existing as TransactionRow | undefined;
+    fullRow = {
+      ...fullRow,
+      splits: txInput.splits !== undefined ? txInput.splits : (existingTx?.splits ?? null),
+      goal_id: txInput.goal_id !== undefined ? txInput.goal_id : (existingTx?.goal_id ?? null),
+      rule_id: txInput.rule_id !== undefined ? txInput.rule_id : (existingTx?.rule_id ?? null),
+    };
+  }
+
+  const typedRow = fullRow as RowFor<T>;
+  await targetTable.put(typedRow);
   await db.outbox.add({ table, rowId: row.id });
 
-  return fullRow;
+  return typedRow;
 }
 
 function canReuseTransaction(

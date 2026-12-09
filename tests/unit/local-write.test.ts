@@ -49,7 +49,15 @@ describe('tables.toAmount', () => {
   });
 
   test('exports SYNCED_TABLES matching synced schema tables', () => {
-    expect(SYNCED_TABLES).toEqual(['wallets', 'categories', 'transactions']);
+    expect(SYNCED_TABLES).toEqual([
+      'wallets',
+      'categories',
+      'goals',
+      'recurring_rules',
+      'transactions',
+      'budgets',
+      'period_closes',
+    ]);
   });
 });
 
@@ -178,7 +186,68 @@ describe('local-write', () => {
 
     expect(await db.categories.get(category.id)).toEqual(category);
     expect(await db.transactions.get(tx.id)).toEqual(tx);
+    expect(tx.splits).toBeNull();
+    expect(tx.goal_id).toBeNull();
+    expect(tx.rule_id).toBeNull();
     expect(toAmount(tx.amount)).toBe(75000n);
     expect(await pendingCount(db)).toBe(2);
+  });
+
+  test('preserves existing splits, goal_id, and rule_id on transaction update when omitted', async () => {
+    const txId = '55555555-5555-4555-8555-555555555556';
+    const initial = await writeLocal(
+      db,
+      'transactions',
+      {
+        id: txId,
+        household_id: '22222222-2222-4222-8222-222222222222',
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        kind: 'expense',
+        occurred_on: '2026-12-08',
+        wallet_id: '11111111-1111-4111-8111-111111111111',
+        to_wallet_id: null,
+        amount: '100000',
+        category_id: null,
+        paid_by: null,
+        note: 'Split awal',
+        tags: [],
+        parent_id: null,
+        splits: [
+          { category_id: '44444444-4444-4444-8444-444444444441', amount: '60000' },
+          { category_id: '44444444-4444-4444-8444-444444444442', amount: '40000' },
+        ],
+        goal_id: '66666666-6666-4666-8666-666666666661',
+        rule_id: '77777777-7777-4777-8777-777777777771',
+      },
+      1765100000000,
+    );
+
+    const updated = await writeLocal(
+      db,
+      'transactions',
+      {
+        id: txId,
+        household_id: '22222222-2222-4222-8222-222222222222',
+        deleted_at: null,
+        created_at: '2026-12-08T00:00:00.000Z',
+        kind: 'expense',
+        occurred_on: '2026-12-08',
+        wallet_id: '11111111-1111-4111-8111-111111111111',
+        to_wallet_id: null,
+        amount: '100000',
+        category_id: null,
+        paid_by: null,
+        note: 'Ubah catatan saja',
+        tags: [],
+        parent_id: null,
+      },
+      1765100005000,
+    );
+
+    expect(updated.note).toBe('Ubah catatan saja');
+    expect(updated.splits).toEqual(initial.splits);
+    expect(updated.goal_id).toBe(initial.goal_id);
+    expect(updated.rule_id).toBe(initial.rule_id);
   });
 });

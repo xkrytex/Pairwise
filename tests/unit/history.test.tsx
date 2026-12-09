@@ -140,6 +140,9 @@ function makeTx(
     note: 'Sayur bayam',
     tags: [],
     parent_id: null,
+    splits: null,
+    goal_id: null,
+    rule_id: null,
     ...overrides,
   };
 }

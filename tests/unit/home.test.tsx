@@ -108,6 +108,9 @@ function makeTx(
     note: 'Sayur',
     tags: [],
     parent_id: null,
+    splits: null,
+    goal_id: null,
+    rule_id: null,
     ...overrides,
   };
 }

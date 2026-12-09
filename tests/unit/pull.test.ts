@@ -1,14 +1,16 @@
 import 'fake-indexeddb/auto';
+import Dexie from 'dexie';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createDatabase, type AppDatabase } from '../../src/db/database';
 import { formatHlc, tick, type HlcState } from '../../src/sync/hlc';
 import { pendingCount, writeLocal } from '../../src/sync/local-write';
 import { pullChanges } from '../../src/sync/pull';
-import type { TransactionRow, WalletRow } from '../../src/sync/tables';
+import type { GoalRow, TransactionRow, WalletRow } from '../../src/sync/tables';
 import {
   SyncError,
   createSupabaseTransport,
+  normalizeFetchedRow,
 } from '../../src/sync/transport';
 import { FakeTransport } from '../helpers/fake-transport';
 
@@ -347,6 +349,9 @@ describe('pullChanges', () => {
         note: 'Beras',
         tags: ['dapur'],
         parent_id: null,
+        splits: null,
+        goal_id: null,
+        rule_id: null,
       },
     ]);
 
@@ -420,6 +425,9 @@ describe('createSupabaseTransport.fetchChanges', () => {
       note: null,
       tags: [],
       parent_id: null,
+      splits: null,
+      goal_id: null,
+      rule_id: null,
     };
 
     const limitMock = vi
@@ -446,5 +454,102 @@ describe('createSupabaseTransport.fetchChanges', () => {
     ).rejects.toSatisfy(
       (err: unknown) => err instanceof SyncError && err.code === 'NETWORK',
     );
+  });
+
+  test('normalizeFetchedRow converts all three goals money columns to strings while preserving nulls', () => {
+    const normalizedRegular = normalizeFetchedRow('goals', {
+      id: '55555555-5555-4555-8555-000000000001',
+      household_id: HOUSEHOLD_ID,
+      hlc: formatHlc({ wallMs: BASE_NOW_MS, counter: 0, nodeId: REMOTE_NODE }),
+      updated_by: null,
+      deleted_at: null,
+      server_seq: '12',
+      created_at: '2026-12-08T00:00:00.000Z',
+      name: 'Renovasi Dapur',
+      kind: 'regular',
+      target_amount: 50000000,
+      target_months: null,
+      deadline: '2027-06',
+      monthly_contribution: 2500000,
+      opening_amount: 10000000,
+      sort_order: 1,
+    }) as GoalRow;
+
+    expect(normalizedRegular.target_amount).toBe('50000000');
+    expect(normalizedRegular.monthly_contribution).toBe('2500000');
+    expect(normalizedRegular.opening_amount).toBe('10000000');
+    expect(normalizedRegular.server_seq).toBe(12);
+
+    const normalizedEmergency = normalizeFetchedRow('goals', {
+      id: '55555555-5555-4555-8555-000000000002',
+      household_id: HOUSEHOLD_ID,
+      hlc: formatHlc({ wallMs: BASE_NOW_MS + 1, counter: 0, nodeId: REMOTE_NODE }),
+      updated_by: null,
+      deleted_at: null,
+      server_seq: 13,
+      created_at: '2026-12-08T00:00:00.000Z',
+      name: 'Dana Darurat',
+      kind: 'emergency',
+      target_amount: null,
+      target_months: 6,
+      deadline: null,
+      monthly_contribution: 0,
+      opening_amount: 1000000,
+      sort_order: 0,
+    }) as GoalRow;
+
+    expect(normalizedEmergency.target_amount).toBeNull();
+    expect(normalizedEmergency.monthly_contribution).toBe('0');
+    expect(normalizedEmergency.opening_amount).toBe('1000000');
+  });
+});
+
+describe('AppDatabase version 2 upgrade', () => {
+  test('backfills splits, goal_id, and rule_id as null when upgrading a v1 database with existing transactions', async () => {
+    const upgradeDbName = `keuangan-v1-upgrade-${crypto.randomUUID()}`;
+    const v1Db = new Dexie(upgradeDbName);
+    v1Db.version(1).stores({
+      wallets: 'id, household_id, deleted_at',
+      categories: 'id, household_id, deleted_at',
+      transactions: 'id, household_id, deleted_at',
+      outbox: '++seq, [table+rowId], table',
+      syncState: 'table',
+      meta: 'key',
+    });
+
+    await v1Db.open();
+    await v1Db.table('transactions').put({
+      id: '44444444-4444-4444-8444-000000000099',
+      household_id: HOUSEHOLD_ID,
+      hlc: formatHlc({ wallMs: BASE_NOW_MS, counter: 0, nodeId: REMOTE_NODE }),
+      updated_by: null,
+      deleted_at: null,
+      server_seq: 5,
+      created_at: '2026-12-07T00:00:00.000Z',
+      kind: 'expense',
+      occurred_on: '2026-12-07',
+      wallet_id: '11111111-1111-4111-8111-000000000001',
+      to_wallet_id: null,
+      amount: '55000',
+      category_id: null,
+      paid_by: null,
+      note: 'Transaksi versi 1',
+      tags: [],
+      parent_id: null,
+    });
+    v1Db.close();
+
+    const upgradedDb = createDatabase(upgradeDbName);
+    try {
+      const upgradedTx = await upgradedDb.transactions.get(
+        '44444444-4444-4444-8444-000000000099',
+      );
+      expect(upgradedTx?.splits).toBeNull();
+      expect(upgradedTx?.goal_id).toBeNull();
+      expect(upgradedTx?.rule_id).toBeNull();
+    } finally {
+      upgradedDb.close();
+      await upgradedDb.delete();
+    }
   });
 });

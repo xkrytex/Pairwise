@@ -30,11 +30,14 @@ export interface SyncTransport {
   ): Promise<SyncRow[]>;
 }
 
-const MONEY_COLUMN_BY_TABLE: Partial<
-  Record<SyncedTable, 'opening_balance' | 'amount'>
-> = {
-  wallets: 'opening_balance',
-  transactions: 'amount',
+export const MONEY_COLUMNS_BY_TABLE: Record<SyncedTable, readonly string[]> = {
+  wallets: ['opening_balance'],
+  categories: [],
+  goals: ['target_amount', 'monthly_contribution', 'opening_amount'],
+  recurring_rules: ['amount'],
+  transactions: ['amount'],
+  budgets: ['amount'],
+  period_closes: ['leftover_moved'],
 };
 
 const NETWORK_ERROR_PATTERN =
@@ -94,23 +97,25 @@ function mapSyncError(err: unknown): SyncError {
   return new SyncError('UNKNOWN', message, { cause: err });
 }
 
-function serializeRowForApply(table: SyncedTable, row: unknown): unknown {
+export function serializeRowForApply(table: SyncedTable, row: unknown): unknown {
   if (typeof row !== 'object' || row === null) {
     return row;
   }
   const copy: Record<string, unknown> = { ...(row as Record<string, unknown>) };
-  const moneyColumn = MONEY_COLUMN_BY_TABLE[table];
-  if (moneyColumn && copy[moneyColumn] !== undefined && copy[moneyColumn] !== null) {
-    copy[moneyColumn] = String(copy[moneyColumn]);
+  for (const column of MONEY_COLUMNS_BY_TABLE[table]) {
+    if (copy[column] !== undefined && copy[column] !== null) {
+      copy[column] = String(copy[column]);
+    }
   }
   return copy;
 }
 
-function normalizeFetchedRow(table: SyncedTable, row: unknown): SyncRow {
+export function normalizeFetchedRow(table: SyncedTable, row: unknown): SyncRow {
   const record: Record<string, unknown> = { ...(row as Record<string, unknown>) };
-  const moneyColumn = MONEY_COLUMN_BY_TABLE[table];
-  if (moneyColumn && record[moneyColumn] !== undefined && record[moneyColumn] !== null) {
-    record[moneyColumn] = String(record[moneyColumn]);
+  for (const column of MONEY_COLUMNS_BY_TABLE[table]) {
+    if (record[column] !== undefined && record[column] !== null) {
+      record[column] = String(record[column]);
+    }
   }
   record.server_seq = Number(record.server_seq);
   return record as SyncRow;

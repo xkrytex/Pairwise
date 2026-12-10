@@ -1691,6 +1691,7 @@ describe('Home stage 2a', () => {
     await waitFor(() => {
       expect(screen.queryByText('PBB rumah jatuh tempo bulan ini')).toBeNull();
     });
+    expect(document.activeElement?.id).toBe('headline');
     expect(screen.getByRole('status').textContent).toBe(
       'Diingatkan lagi besok. PBB rumah belum dibayar.',
     );
@@ -1698,10 +1699,13 @@ describe('Home stage 2a', () => {
     expect(container).toBeTruthy();
   });
 
-  test('shows weekly summary on Monday, hides on Sudah dibaca, Thursday, or when switch is off', async () => {
-    await db.wallets.add(
+  test('shows weekly summary on Monday, excludes savings-wallet annual expense, includes daily shortfall, and hides on Sudah dibaca, Thursday, or off', async () => {
+    await db.wallets.bulkAdd([
       makeWallet('w-bca', 'BCA Kamu', 'bank', '3000000', { sort_order: 0 }),
-    );
+      makeWallet('w-jago', 'Tabungan Jago', 'savings', '500000', {
+        sort_order: 1,
+      }),
+    ]);
     await db.categories.add({
       id: 'cat-dapur',
       household_id: HOUSEHOLD_ID,
@@ -1717,7 +1721,24 @@ describe('Home stage 2a', () => {
       group_kind: 'needs',
       sort_order: 0,
     });
-    await db.transactions.add(
+    await db.goals.add({
+      id: 'g-stnk-wk',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-25T00:00:00.000Z',
+      name: 'Pajak motor',
+      kind: 'annual',
+      target_amount: '450000',
+      target_months: null,
+      deadline: '2027-12',
+      monthly_contribution: '0',
+      opening_amount: '300000',
+      sort_order: 1,
+    });
+    await db.transactions.bulkAdd([
       makeTx('tx-prev-week', {
         occurred_on: '2026-12-02',
         wallet_id: 'w-bca',
@@ -1725,7 +1746,25 @@ describe('Home stage 2a', () => {
         amount: '250000',
         note: 'Belanja pasar',
       }),
-    );
+      // Savings-wallet annual expense (must NOT count in weekly total)
+      makeTx('tx-annual-fund', {
+        occurred_on: '2026-12-03',
+        wallet_id: 'w-jago',
+        category_id: null,
+        goal_id: 'g-stnk-wk',
+        amount: '300000',
+        note: 'Pajak motor',
+      }),
+      // Daily-wallet annual shortfall (MUST count in weekly total -> 250k + 150k = 400k)
+      makeTx('tx-annual-shortfall', {
+        occurred_on: '2026-12-03',
+        wallet_id: 'w-bca',
+        category_id: null,
+        goal_id: 'g-stnk-wk',
+        amount: '150000',
+        note: 'Pajak motor, kekurangan dana',
+      }),
+    ]);
 
     // Monday 2026-12-07 -> shows weekly summary for 30 Nov .. 6 Des
     const first = renderHome({ today: '2026-12-07' });
@@ -1734,6 +1773,7 @@ describe('Home stage 2a', () => {
         screen.getByText('Ringkasan minggu lalu, 30 Nov sampai 6 Des'),
       ).toBeTruthy();
     });
+    expect(screen.getByText(/Uang keluar Rp400\.000\./)).toBeTruthy();
     expect(screen.getByText(/Terbesar: Dapur Rp250\.000\./)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Sudah dibaca' }));
@@ -1742,6 +1782,7 @@ describe('Home stage 2a', () => {
         screen.queryByText('Ringkasan minggu lalu, 30 Nov sampai 6 Des'),
       ).toBeNull();
     });
+    expect(document.activeElement?.id).toBe('headline');
     expect(screen.getByRole('status').textContent).toBe(
       'Ringkasan minggu lalu disembunyikan. Muncul lagi Senin depan.',
     );
@@ -1764,5 +1805,139 @@ describe('Home stage 2a', () => {
       expect(screen.getByText('Dompet harian')).toBeTruthy();
     });
     expect(screen.queryByText(/Ringkasan minggu lalu/)).toBeNull();
+  });
+
+  test('renders notices in spec order and excludes goal_id expenses from varSpent headline', async () => {
+    // Choose payday = 10 -> period 2026-11-10 .. 2026-12-09 (Wednesday 2026-12-09 is BOTH last day AND Mon-Wed!)
+    const wedLastDayHousehold = makeHousehold({ payday: 10 });
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA Kamu', 'bank', '3000000', { sort_order: 0 }),
+      makeWallet('w-jago', 'Tabungan Jago', 'savings', '500000', {
+        sort_order: 1,
+      }),
+    ]);
+    await db.categories.bulkAdd([
+      {
+        id: 'cat-dapur',
+        household_id: HOUSEHOLD_ID,
+        hlc: '000000000000001-00000-00000000000000000000000000000000',
+        updated_by: ADMIN_ID,
+        deleted_at: null,
+        server_seq: 1,
+        created_at: '2026-11-10T00:00:00.000Z',
+        name: 'Dapur',
+        kind: 'expense',
+        parent_id: null,
+        icon: null,
+        group_kind: 'needs',
+        sort_order: 0,
+      },
+      {
+        id: 'cat-gaji',
+        household_id: HOUSEHOLD_ID,
+        hlc: '000000000000001-00000-00000000000000000000000000000000',
+        updated_by: ADMIN_ID,
+        deleted_at: null,
+        server_seq: 1,
+        created_at: '2026-11-10T00:00:00.000Z',
+        name: 'Gaji',
+        kind: 'income',
+        parent_id: null,
+        icon: null,
+        group_kind: null,
+        sort_order: 1,
+      },
+    ]);
+    await db.budgets.add({
+      id: 'b-dapur',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-10T00:00:00.000Z',
+      category_id: 'cat-dapur',
+      period_start: '2026-11-10',
+      amount: '1500000',
+    });
+    await db.recurring_rules.add({
+      id: 'rule-listrik',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-10T00:00:00.000Z',
+      name: 'Listrik',
+      amount: '400000',
+      day_of_month: 9,
+      wallet_id: 'w-bca',
+      category_id: null,
+      is_subscription: false,
+      remaining_count: null,
+      loan_principal: null,
+      loan_total_count: null,
+      sort_order: 0,
+    });
+    await db.goals.add({
+      id: 'g-stnk-ord',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-10T00:00:00.000Z',
+      name: 'Pajak motor',
+      kind: 'annual',
+      target_amount: '450000',
+      target_months: null,
+      deadline: '2026-12',
+      monthly_contribution: '0',
+      opening_amount: '300000',
+      sort_order: 0,
+    });
+    await db.transactions.bulkAdd([
+      // Unallocated salary -> triggers pending income notice
+      makeTx('tx-gaji-ord', {
+        kind: 'income',
+        occurred_on: '2026-11-10',
+        wallet_id: 'w-bca',
+        category_id: 'cat-gaji',
+        amount: '8000000',
+        note: 'Gaji',
+      }),
+      // Only expense in period is an annual shortfall (goal_id !== null) on 2026-12-03:
+      // triggers weekly summary on Wed 2026-12-09 AND must NOT flip hero off "Belum ada uang keluar periode ini."
+      makeTx('tx-annual-only', {
+        occurred_on: '2026-12-03',
+        wallet_id: 'w-bca',
+        category_id: null,
+        goal_id: 'g-stnk-ord',
+        amount: '150000',
+        note: 'Pajak motor, kekurangan dana',
+      }),
+    ]);
+
+    const { container } = renderHome({
+      household: wedLastDayHousehold,
+      today: '2026-12-09',
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('Hari terakhir periode ini')).toBeTruthy();
+    });
+
+    expect(screen.getByText('Belum ada uang keluar periode ini.')).toBeTruthy();
+
+    const titles = Array.from(container.querySelectorAll('.notice .nt')).map(
+      (el) => el.textContent,
+    );
+    expect(titles).toEqual([
+      'Listrik jatuh tempo hari ini',
+      'Pajak motor jatuh tempo bulan ini',
+      'Rp1.600.000 belum disisihkan',
+      'Ringkasan minggu lalu, 30 Nov sampai 6 Des',
+      'Hari terakhir periode ini',
+    ]);
   });
 });

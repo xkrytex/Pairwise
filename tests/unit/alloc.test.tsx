@@ -1478,6 +1478,9 @@ describe('AllocSheet', () => {
     });
     expect(screen.getByText('Biaya tahunan')).toBeTruthy();
     expect(
+      screen.getByText('Pajak motor, Daftar ulang sekolah, dan PBB rumah'),
+    ).toBeTruthy();
+    expect(
       screen.getByText(
         'Biaya tahunan Rp277.000 ikut disisihkan supaya tidak mendadak di bulan jatuh temponya.',
       ),
@@ -1486,19 +1489,75 @@ describe('AllocSheet', () => {
     // Editing amount changes only savings portion (1.600.000 -> 2.000.000, button = 2.277.000)
     fireEvent.click(screen.getByRole('button', { name: 'Ubah jumlah' }));
     fireEvent.change(screen.getByLabelText('Jumlah yang disisihkan'), {
-      target: { value: '1600000' },
+      target: { value: '2000000' },
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Sisihkan Rp2.277.000' }),
+      ).toBeTruthy();
     });
     fireEvent.click(
-      screen.getByRole('button', { name: 'Sisihkan Rp1.877.000' }),
+      screen.getByRole('button', { name: 'Sisihkan Rp2.277.000' }),
     );
 
     await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
     });
     expect(screen.getByRole('status').textContent).toContain(
-      'Rp1.877.000 masuk ke tabungan, termasuk Rp277.000 untuk biaya tahunan.',
+      'Rp2.277.000 masuk ke tabungan, termasuk Rp277.000 untuk biaya tahunan.',
     );
+
+    const childTransfers = (await db.transactions.toArray()).filter(
+      (tx) => tx.kind === 'transfer' && tx.parent_id === gajiTx.id,
+    );
+    const emergencyTransfer = childTransfers.find(
+      (tx) => tx.goal_id === 'g-darurat',
+    );
+    expect(emergencyTransfer?.amount).toBe('2000000');
+    const annualTransferTotal = childTransfers
+      .filter((tx) => tx.goal_id !== 'g-darurat')
+      .reduce((sum, tx) => sum + BigInt(tx.amount), 0n);
+    expect(annualTransferTotal).toBe(277_000n);
     first.unmount();
+
+    // Holding-wallet income in next period -> NO annual cost row
+    const holdTx = await writeLocal(db, 'transactions', {
+      id: 'tx-hold-next',
+      household_id: HOUSEHOLD_ID,
+      kind: 'income',
+      occurred_on: '2026-12-26',
+      wallet_id: 'w-hold',
+      to_wallet_id: null,
+      amount: '3500000',
+      category_id: 'cat-gaji',
+      paid_by: PARTNER_ID,
+      note: 'Uang proyek Rina',
+      tags: [],
+      parent_id: null,
+      splits: null,
+      goal_id: null,
+      rule_id: null,
+      debt_id: null,
+      deleted_at: null,
+      created_at: '2026-12-26T02:00:00.000Z',
+    });
+    const holdView = renderInsideProviders(
+      <AllocSheet
+        incomeTxId={holdTx.id}
+        household={makeHousehold()}
+        currentUserId={ADMIN_ID}
+        db={db}
+        today="2026-12-26"
+        onClose={() => {}}
+      />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Sisihkan Rp700.000' }),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText('Biaya tahunan')).toBeNull();
+    holdView.unmount();
 
     // Second salary in same period -> NO annual cost row
     const secondGajiTx = await writeLocal(db, 'transactions', {

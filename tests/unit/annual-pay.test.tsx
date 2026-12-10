@@ -257,4 +257,92 @@ describe('AnnualPaySheet', () => {
       );
     });
   });
+
+  test('lets user pick an alternate daily wallet for shortfall and shows alert if no daily wallet exists', async () => {
+    await seedWallets();
+    await writeLocal(db, 'wallets', {
+      id: 'w-tunai',
+      household_id: HOUSEHOLD_ID,
+      name: 'Tunai',
+      kind: 'cash',
+      owner_user_id: ADMIN_ID,
+      currency: 'IDR',
+      opening_balance: '500000',
+      reconciled_on: null,
+      sort_order: 2,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    const goal = await saveAnnual(db, HOUSEHOLD_ID, {
+      name: 'Pajak motor',
+      amount: 450_000n,
+      deadline: '2026-12',
+      collected: 300_000n,
+    });
+
+    const onClose = vi.fn();
+    const first = render(
+      <ToastProvider position="above-nav">
+        <AnnualPaySheet
+          goalId={goal.id}
+          household={makeHousehold()}
+          currentUserId={ADMIN_ID}
+          db={db}
+          today={TODAY}
+          onClose={onClose}
+        />
+      </ToastProvider>,
+    );
+
+    const tunaiBtn = await screen.findByRole('button', { name: 'Tunai' });
+    fireEvent.click(tunaiBtn);
+    expect(tunaiBtn.getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tandai dibayar' }));
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole('status').textContent).toBe(
+      'Pajak motor Rp450.000 tercatat dibayar. Rp150.000 dari Tunai. Jatuh tempo berikutnya Des 2027.',
+    );
+
+    const txs = await db.transactions.toArray();
+    expect(txs).toContainEqual(
+      expect.objectContaining({
+        wallet_id: 'w-tunai',
+        amount: '150000',
+        note: 'Pajak motor, kekurangan dana',
+      }),
+    );
+    first.unmount();
+
+    // Missing daily wallet under shortfall shows validation alert
+    await db.wallets.bulkDelete(['w-bca', 'w-tunai']);
+    const goal2 = await saveAnnual(db, HOUSEHOLD_ID, {
+      name: 'PBB rumah',
+      amount: 380_000n,
+      deadline: '2026-12',
+      collected: 100_000n,
+    });
+    render(
+      <ToastProvider position="above-nav">
+        <AnnualPaySheet
+          goalId={goal2.id}
+          household={makeHousehold()}
+          currentUserId={ADMIN_ID}
+          db={db}
+          today={TODAY}
+          onClose={() => {}}
+        />
+      </ToastProvider>,
+    );
+
+    await screen.findByText('Bayar PBB rumah');
+    fireEvent.click(screen.getByRole('button', { name: 'Tandai dibayar' }));
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Pilih dompet untuk kekurangannya.',
+      );
+    });
+  });
 });

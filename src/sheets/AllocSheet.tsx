@@ -502,22 +502,34 @@ function AllocSheetContent({
         [],
       );
 
-      await saveToGoals(activeDb, household.id, {
-        incomeTx: validIncomeTx,
-        amount: amountToSave,
-        label: incomeLabel,
-        paidBy: currentUserId,
-        monthlyContribution,
-      });
+      let savedAnnual = 0n;
+      await activeDb.transaction(
+        'rw',
+        [
+          activeDb.wallets,
+          activeDb.goals,
+          activeDb.transactions,
+          activeDb.outbox,
+          activeDb.meta,
+        ],
+        async () => {
+          await saveToGoals(activeDb, household.id, {
+            incomeTx: validIncomeTx,
+            amount: amountToSave,
+            label: incomeLabel,
+            paidBy: currentUserId,
+            monthlyContribution,
+          });
 
-      const savedAnnual =
-        annualAmount > 0n
-          ? await setAsideAnnual(activeDb, household.id, {
+          if (annualAmount > 0n) {
+            savedAnnual = await setAsideAnnual(activeDb, household.id, {
               incomeTx: validIncomeTx,
               today: currentToday,
               paidBy: currentUserId,
-            })
-          : 0n;
+            });
+          }
+        },
+      );
 
       const [
         freshWallets,

@@ -195,22 +195,27 @@ export function Settings({
   }, [activeDb]);
   const [weeklyOverride, setWeeklyOverride] = useState<{
     db: AppDatabase;
+    sourceValue: boolean;
     value: boolean;
   } | null>(null);
+  const currentWeeklyMeta = weeklyMeta ?? true;
   const weeklyOn =
-    weeklyOverride && weeklyOverride.db === activeDb
+    weeklyOverride &&
+    weeklyOverride.db === activeDb &&
+    weeklyOverride.sourceValue === currentWeeklyMeta
       ? weeklyOverride.value
-      : (weeklyMeta ?? true);
+      : currentWeeklyMeta;
 
   async function handleToggleWeekly() {
     const next = !weeklyOn;
-    setWeeklyOverride({ db: activeDb, value: next });
+    const sourceValue = currentWeeklyMeta;
+    setWeeklyOverride({ db: activeDb, sourceValue, value: next });
     try {
       await activeDb.meta.put({ key: 'weekly:on', value: next ? '1' : '0' });
     } catch (err) {
       console.error(err);
       if (mountedRef.current) {
-        setWeeklyOverride({ db: activeDb, value: weeklyOn });
+        setWeeklyOverride(null);
         say('Pengaturan pengingat belum tersimpan. Coba lagi.');
       }
     }

@@ -253,7 +253,7 @@ export function Settings({
 
   const standalone = isStandalone();
 
-  async function handleMemberCreated() {
+  async function handleMembersChanged() {
     try {
       const fresh = await listMembers(household.id);
       if (mountedRef.current && Array.isArray(fresh) && fresh.length > 0) {
@@ -270,7 +270,7 @@ export function Settings({
     try {
       await onHouseholdUpdated?.();
     } catch {
-      // Account creation succeeded; parent household reload is best-effort.
+      // Member change succeeded; parent household reload is best-effort.
     }
   }
 
@@ -403,7 +403,10 @@ export function Settings({
                         <MemberResetSheet
                           householdId={household.id}
                           member={member}
+                          currentUserId={currentUserId}
+                          isAdmin={isAdmin}
                           subtitle={subtitle}
+                          onRemoved={handleMembersChanged}
                           onClose={closeSheet}
                         />,
                         event.currentTarget,
@@ -416,7 +419,7 @@ export function Settings({
                     <span>
                       <span className="name">{title}</span>
                       <span className="meta">{subtitle}</span>
-                      <span className="vh">, atur ulang kata sandi</span>
+                      <span className="vh">, atur ulang kata sandi atau hapus</span>
                     </span>
                   </button>
                 );
@@ -445,7 +448,7 @@ export function Settings({
                   openSheet(
                     <MemberNewSheet
                       householdId={household.id}
-                      onCreated={handleMemberCreated}
+                      onCreated={handleMembersChanged}
                       onClose={closeSheet}
                     />,
                     event.currentTarget,

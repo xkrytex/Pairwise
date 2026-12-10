@@ -221,4 +221,22 @@ describe('Login', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(forgotBtn);
   });
+
+  test('displays removed-member notice alert when passed via notice prop', () => {
+    const removedMsg =
+      'Akunmu sudah dihapus dari rumah tangga ini. Hubungi admin kalau ini keliru.';
+    render(
+      <ToastProvider>
+        <SheetProvider>
+          <div id="app-root" className="app">
+            <main className="view">
+              <Login notice={removedMsg} />
+            </main>
+          </div>
+        </SheetProvider>
+      </ToastProvider>,
+    );
+
+    expect(screen.getByRole('alert').textContent).toBe(removedMsg);
+  });
 });

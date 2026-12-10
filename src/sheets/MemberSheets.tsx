@@ -3,8 +3,17 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { getAppDatabase, signOut } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import type { HouseholdMember } from '../household/household';
-import { createMember, resetMemberPassword } from '../household/members';
-import { PasswordField, SHEET_TITLE_ID, useToast } from '../ui/primitives';
+import {
+  createMember,
+  removeMember,
+  resetMemberPassword,
+} from '../household/members';
+import {
+  DangerQuiet,
+  PasswordField,
+  SHEET_TITLE_ID,
+  useToast,
+} from '../ui/primitives';
 
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const MIN_PASSWORD_LENGTH = 8;
@@ -199,22 +208,31 @@ export function MemberNewSheet({
 export type MemberResetSheetProps = {
   householdId: string;
   member: HouseholdMember;
+  currentUserId?: string;
+  isAdmin?: boolean;
   subtitle?: string;
   onReset?: () => Promise<void> | void;
+  onRemoved?: () => Promise<void> | void;
   onClose: () => void;
 };
 
 export function MemberResetSheet({
   householdId,
   member,
+  currentUserId,
+  isAdmin = false,
   subtitle,
   onReset,
+  onRemoved,
   onClose,
 }: MemberResetSheetProps) {
   const { say } = useToast();
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [removeError, setRemoveError] = useState('');
+  const [removing, setRemoving] = useState(false);
 
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
@@ -228,6 +246,56 @@ export function MemberResetSheet({
   }, []);
 
   const memberName = member.displayName.trim() || 'Anggota';
+  const canRemove = Boolean(
+    isAdmin && currentUserId && member.userId !== currentUserId,
+  );
+  const busy = submitting || removing;
+
+  async function handleRemove() {
+    if (!canRemove || submittingRef.current) {
+      return;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setRemoveError('Menghapus anggota butuh internet.');
+      return;
+    }
+
+    submittingRef.current = true;
+    setRemoving(true);
+    setRemoveError('');
+
+    try {
+      const result = await removeMember(householdId, member.userId);
+      if (!result.ok) {
+        if (mountedRef.current) {
+          setRemoveError(result.message);
+        }
+        return;
+      }
+
+      try {
+        await onRemoved?.();
+      } catch {
+        // Member removal succeeded; parent refresh error should not block closing.
+      }
+
+      if (mountedRef.current) {
+        onClose();
+      }
+      say(`${memberName} dihapus dari rumah tangga.`);
+    } catch (err) {
+      console.error(err);
+      if (mountedRef.current) {
+        setRemoveError('Gagal menghapus anggota. Coba lagi beberapa saat lagi.');
+      }
+    } finally {
+      submittingRef.current = false;
+      if (mountedRef.current) {
+        setRemoving(false);
+      }
+    }
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -323,15 +391,62 @@ export function MemberResetSheet({
             className="secondary"
             id="rpcancel"
             onClick={onClose}
-            disabled={submitting}
+            disabled={busy}
           >
             Batal
           </button>
-          <button type="submit" className="primary" disabled={submitting}>
+          <button type="submit" className="primary" disabled={busy}>
             Atur ulang kata sandi
           </button>
         </div>
       </form>
+
+      {canRemove ? (
+        confirmRemove ? (
+          <div className="confirm" id="delBox">
+            <p className="plain">
+              {`${memberName} tidak bisa masuk lagi. Catatan yang pernah dibuat tetap tersimpan.`}
+            </p>
+            {removeError ? (
+              <p className="err" role="alert">
+                {removeError}
+              </p>
+            ) : null}
+            <div className="sheet-act" style={{ marginTop: '.75rem' }}>
+              <button
+                type="button"
+                className="secondary"
+                id="delNo"
+                onClick={() => {
+                  setRemoveError('');
+                  setConfirmRemove(false);
+                }}
+                disabled={busy}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                className="danger"
+                id="delYes"
+                onClick={() => void handleRemove()}
+                disabled={busy}
+              >
+                Hapus anggota
+              </button>
+            </div>
+          </div>
+        ) : (
+          <DangerQuiet
+            label="Hapus dari rumah tangga"
+            onClick={() => {
+              setRemoveError('');
+              setConfirmRemove(true);
+            }}
+            disabled={busy}
+          />
+        )
+      ) : null}
     </>
   );
 }

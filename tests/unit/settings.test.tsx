@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   listMembers: vi.fn(),
   createMember: vi.fn(),
   resetMemberPassword: vi.fn(),
+  removeMember: vi.fn(),
   updateHouseholdSetup: vi.fn(),
   signOut: vi.fn(),
   getAppDatabase: vi.fn(),
@@ -41,6 +42,7 @@ vi.mock('../../src/household/members', () => ({
   listMembers: mocks.listMembers,
   createMember: mocks.createMember,
   resetMemberPassword: mocks.resetMemberPassword,
+  removeMember: mocks.removeMember,
 }));
 
 vi.mock('../../src/auth/session', () => ({
@@ -401,7 +403,7 @@ describe('Settings (Atur)', () => {
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 
-  test('admin taps member row to open reset-password sheet without delete button and calls resetMemberPassword', async () => {
+  test('admin taps member row to open member sheet with reset-password and remove options', async () => {
     renderSettings();
 
     const rinaButton = screen.getByRole('button', { name: /Rina/ });
@@ -412,8 +414,8 @@ describe('Settings (Atur)', () => {
       within(dialog).getByRole('heading', { name: 'Rina' }),
     ).toBeTruthy();
     expect(
-      within(dialog).queryByRole('button', { name: /Hapus/ }),
-    ).toBeNull();
+      within(dialog).getByRole('button', { name: 'Hapus dari rumah tangga' }),
+    ).toBeTruthy();
 
     // Rejects 7-char password before invoking resetMemberPassword.
     fireEvent.change(

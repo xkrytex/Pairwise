@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from 'react';
 import { Icon } from '../icons';
 import { cx } from './cx';
@@ -490,20 +491,26 @@ export function useSheet(): SheetContextValue {
 }
 
 export type DangerQuietProps = {
+  id?: string;
   label: string;
   onClick: () => void;
   disabled?: boolean;
   className?: string;
+  buttonRef?: Ref<HTMLButtonElement>;
 };
 
 export function DangerQuiet({
+  id,
   label,
   onClick,
   disabled,
   className,
+  buttonRef,
 }: DangerQuietProps) {
   return (
     <button
+      ref={buttonRef}
+      id={id}
       type="button"
       className={cx('danger-quiet', className)}
       onClick={onClick}

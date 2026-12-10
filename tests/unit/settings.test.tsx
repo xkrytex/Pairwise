@@ -188,6 +188,7 @@ beforeEach(() => {
     userId: 'user-3',
   });
   mocks.resetMemberPassword.mockReset().mockResolvedValue({ ok: true });
+  mocks.removeMember.mockReset().mockResolvedValue({ ok: true });
   mocks.updateHouseholdSetup.mockReset().mockResolvedValue(undefined);
   mocks.signOut.mockReset().mockResolvedValue({ ok: true });
   window.localStorage.clear();

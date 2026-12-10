@@ -237,6 +237,9 @@ export function MemberResetSheet({
   const submittingRef = useRef(false);
   const mountedRef = useRef(true);
   const passwordRef = useRef<HTMLInputElement | null>(null);
+  const delAskRef = useRef<HTMLButtonElement | null>(null);
+  const delNoRef = useRef<HTMLButtonElement | null>(null);
+  const confirmToggledRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -244,6 +247,17 @@ export function MemberResetSheet({
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!confirmToggledRef.current) {
+      return;
+    }
+    if (confirmRemove) {
+      delNoRef.current?.focus();
+    } else {
+      delAskRef.current?.focus();
+    }
+  }, [confirmRemove]);
 
   const memberName = member.displayName.trim() || 'Anggota';
   const canRemove = Boolean(
@@ -302,6 +316,7 @@ export function MemberResetSheet({
     if (submittingRef.current) {
       return;
     }
+    setRemoveError('');
 
     if (password.length < MIN_PASSWORD_LENGTH) {
       setError('Kata sandi sementara minimal 8 karakter.');
@@ -414,10 +429,12 @@ export function MemberResetSheet({
             ) : null}
             <div className="sheet-act" style={{ marginTop: '.75rem' }}>
               <button
+                ref={delNoRef}
                 type="button"
                 className="secondary"
                 id="delNo"
                 onClick={() => {
+                  confirmToggledRef.current = true;
                   setRemoveError('');
                   setConfirmRemove(false);
                 }}
@@ -438,8 +455,12 @@ export function MemberResetSheet({
           </div>
         ) : (
           <DangerQuiet
+            id="delAsk"
+            buttonRef={delAskRef}
             label="Hapus dari rumah tangga"
             onClick={() => {
+              confirmToggledRef.current = true;
+              setError('');
               setRemoveError('');
               setConfirmRemove(true);
             }}

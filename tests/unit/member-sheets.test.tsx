@@ -179,9 +179,10 @@ describe('Member removal in MemberResetSheet & Settings', () => {
     ).toBeNull();
   });
 
-  test('shows offline alert without calling removeMember, and surfaces LAST_ADMIN error', async () => {
+  test('shows offline alert without calling removeMember, surfaces LAST_ADMIN error, keeps sheet open, and manages cancel focus', async () => {
     const household = makeHousehold();
     const rina = household.members[1];
+    const onClose = vi.fn();
 
     render(
       <ToastProvider>
@@ -190,42 +191,54 @@ describe('Member removal in MemberResetSheet & Settings', () => {
           member={rina}
           currentUserId={ADMIN_ID}
           isAdmin
-          onClose={() => {}}
+          onClose={onClose}
         />
       </ToastProvider>,
     );
 
-    fireEvent.click(
-      screen.getByRole('button', { name: 'Hapus dari rumah tangga' }),
-    );
+    const askBtn = screen.getByRole('button', {
+      name: 'Hapus dari rumah tangga',
+    });
+    fireEvent.click(askBtn);
     expect(
       screen.getByText(
         'Rina tidak bisa masuk lagi. Catatan yang pernah dibuat tetap tersimpan.',
       ),
     ).toBeTruthy();
+    const delBox = document.getElementById('delBox');
+    expect(delBox).not.toBeNull();
+    expect(document.activeElement?.id).toBe('delNo');
 
-    // Offline blocks RPC
+    // Offline blocks RPC and keeps confirmation open
     setOnline(false);
     fireEvent.click(screen.getByRole('button', { name: 'Hapus anggota' }));
     expect(screen.getByRole('alert').textContent).toBe(
       'Menghapus anggota butuh internet.',
     );
     expect(mocks.removeMember).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.getElementById('delBox')).not.toBeNull();
 
-    // Online + LAST_ADMIN error
+    // Online + LAST_ADMIN mapped MemberResult error keeps confirmation open
     setOnline(true);
     mocks.removeMember.mockResolvedValueOnce({
       ok: false,
-      code: 'LAST_ADMIN',
-      message:
-        'Tidak bisa menghapus admin terakhir. Jadikan anggota lain admin dulu.',
+      message: 'Rumah tangga harus punya setidaknya satu admin.',
     });
     fireEvent.click(screen.getByRole('button', { name: 'Hapus anggota' }));
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toBe(
-        'Tidak bisa menghapus admin terakhir. Jadikan anggota lain admin dulu.',
+        'Rumah tangga harus punya setidaknya satu admin.',
       );
     });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.getElementById('delBox')).not.toBeNull();
+
+    // Cancelling confirmation clears alert, hides #delBox, and restores focus to #delAsk
+    fireEvent.click(document.getElementById('delNo')!);
+    expect(document.getElementById('delBox')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement?.id).toBe('delAsk');
   });
 
   test('removes member from Settings, shows toast, hides them from active list, and preserves their name in History', async () => {

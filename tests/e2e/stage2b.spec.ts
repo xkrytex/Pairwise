@@ -509,10 +509,9 @@ test.describe.serial('Stage 2b end-to-end flows', () => {
     );
     createdUserIds.push(adminUser.id, partnerUser.id);
 
-    let hhId = '';
     const device = await createDeviceForUser(adminUser, 's2b-rm');
     try {
-      hhId = await createHousehold(
+      const hhId = await createHousehold(
         `Rumah Rm ${suffix}`,
         'Budi',
         device.client,

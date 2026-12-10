@@ -310,6 +310,15 @@ export function BillSheet({
       const candidatePrin = prinTrimmed ? parseRupiah(prinTrimmed) : null;
       const candidateTot = totTrimmed ? parseStrictInt(totTrimmed) : null;
 
+      if (
+        prinTrimmed.length > 0 &&
+        (candidatePrin === null || candidatePrin <= 0n)
+      ) {
+        setError('Pinjaman awal belum terbaca. Contoh: 16jt.');
+        principalRef.current?.focus();
+        return;
+      }
+
       if (totTrimmed.length > 0 && (candidateTot === null || candidateTot < parsedLeft)) {
         setError(
           `Jumlah kali seluruhnya tidak boleh lebih kecil dari sisa ${parsedLeft} kali.`,

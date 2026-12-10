@@ -685,4 +685,72 @@ describe('History', () => {
       ),
     ).toBeTruthy();
   });
+
+  test('TxInfoSheet labels debt and annual cost transactions and prevents unsafe edit/delete', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA', 'bank', '1000000'),
+      makeWallet('w-save', 'Tabungan', 'savings', '500000'),
+    ]);
+    await db.transactions.bulkAdd([
+      makeTx('tx-debt-1', {
+        kind: 'adjustment',
+        occurred_on: '2026-12-09',
+        created_at: '2026-12-09T03:00:00.000Z',
+        wallet_id: 'w-bca',
+        amount: '1000000',
+        category_id: null,
+        debt_id: 'debt-1',
+        note: 'Utang ke Kak Dewi',
+      }),
+      makeTx('tx-annual-1', {
+        kind: 'expense',
+        occurred_on: '2026-12-09',
+        created_at: '2026-12-09T04:00:00.000Z',
+        wallet_id: 'w-save',
+        amount: '300000',
+        category_id: null,
+        goal_id: 'goal-annual-1',
+        note: 'Pajak motor',
+      }),
+    ]);
+
+    renderHistory();
+
+    await waitFor(() => {
+      expect(screen.getByText('Utang ke Kak Dewi')).toBeTruthy();
+      expect(screen.getByText('Pajak motor')).toBeTruthy();
+    });
+
+    // Debt transaction points to Tabungan, bagian Utang dan piutang, and is read-only
+    fireEvent.click(screen.getByRole('button', { name: /Utang ke Kak Dewi/ }));
+    const debtDialog = screen.getByRole('dialog');
+    expect(within(debtDialog).getByText('Utang dan piutang')).toBeTruthy();
+    expect(
+      within(debtDialog).getByText(
+        'Catatan ini dibuat dari halaman Tabungan, bagian Utang dan piutang. Ubah dari halaman itu supaya saldonya tetap benar.',
+      ),
+    ).toBeTruthy();
+    expect(within(debtDialog).queryByRole('button', { name: 'Ubah' })).toBeNull();
+    expect(
+      within(debtDialog).queryByRole('button', { name: /Hapus/ }),
+    ).toBeNull();
+    fireEvent.click(within(debtDialog).getByRole('button', { name: 'Tutup' }));
+
+    // Annual cost payment shows Biaya tahunan (not Tanpa kategori) and disables edit/delete
+    fireEvent.click(screen.getByRole('button', { name: /Pajak motor/ }));
+    const annualDialog = screen.getByRole('dialog');
+    expect(within(annualDialog).getAllByText('Biaya tahunan').length).toBeGreaterThanOrEqual(1);
+    expect(within(annualDialog).queryByText('Tanpa kategori')).toBeNull();
+    expect(
+      within(annualDialog).getByText(
+        'Catatan ini dibuat dari halaman Tabungan. Ubah dari halaman itu supaya saldonya tetap benar.',
+      ),
+    ).toBeTruthy();
+    expect(
+      within(annualDialog).queryByRole('button', { name: 'Ubah' }),
+    ).toBeNull();
+    expect(
+      within(annualDialog).queryByRole('button', { name: /Hapus/ }),
+    ).toBeNull();
+  });
 });

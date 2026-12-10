@@ -1252,6 +1252,15 @@ describe('Plan screen and sheets', () => {
     );
     expect(document.activeElement).toBe(prinInput);
 
+    // 4. unparseable/zero principal with empty total surfaces inline error instead of silently dropping
+    fireEvent.change(totInput, { target: { value: '' } });
+    fireEvent.change(prinInput, { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Pinjaman awal belum terbaca. Contoh: 16jt.',
+    );
+    expect(document.activeElement).toBe(prinInput);
+
     // Switch to Setiap bulan -> clears remaining_count, loan_principal, loan_total_count
     fireEvent.click(screen.getByRole('button', { name: 'Setiap bulan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Simpan perubahan' }));

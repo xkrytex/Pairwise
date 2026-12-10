@@ -166,6 +166,16 @@ export function TxInfoSheet({
     });
   }, [currentTx, categoryMap]);
 
+  const isDebtTx = currentTx.debt_id !== null;
+  const isAnnualExpense =
+    currentTx.kind === 'expense' && currentTx.goal_id !== null;
+
+  const kindLabel = isDebtTx
+    ? 'Utang dan piutang'
+    : isAnnualExpense
+      ? 'Biaya tahunan'
+      : KIND_LABELS[currentTx.kind];
+
   const category = currentTx.category_id
     ? categoryMap.get(currentTx.category_id)
     : undefined;
@@ -175,9 +185,11 @@ export function TxInfoSheet({
       : currentTx.kind === 'expense'
         ? currentTx.rule_id !== null
           ? 'Tagihan'
-          : category && category.deleted_at === null
-            ? category.name
-            : 'Tanpa kategori'
+          : isAnnualExpense
+            ? 'Biaya tahunan'
+            : category && category.deleted_at === null
+              ? category.name
+              : 'Tanpa kategori'
         : category && category.deleted_at === null
           ? category.name
           : null;
@@ -204,11 +216,21 @@ export function TxInfoSheet({
   ].filter((part): part is string => part !== null);
 
   const canEdit =
-    currentTx.kind === 'expense' || currentTx.kind === 'income';
+    !isAnnualExpense &&
+    (currentTx.kind === 'expense' || currentTx.kind === 'income');
   const canDelete =
-    currentTx.kind === 'expense' ||
-    currentTx.kind === 'income' ||
-    currentTx.kind === 'transfer';
+    !isAnnualExpense &&
+    (currentTx.kind === 'expense' ||
+      currentTx.kind === 'income' ||
+      currentTx.kind === 'transfer');
+
+  const sourcePageNotice = isDebtTx
+    ? 'Catatan ini dibuat dari halaman Tabungan, bagian Utang dan piutang. Ubah dari halaman itu supaya saldonya tetap benar.'
+    : isAnnualExpense
+      ? 'Catatan ini dibuat dari halaman Tabungan. Ubah dari halaman itu supaya saldonya tetap benar.'
+      : currentTx.kind === 'adjustment'
+        ? 'Catatan ini dibuat dari halaman Dompet. Ubah dari halaman itu supaya saldonya tetap benar.'
+        : null;
 
   function handleEdit() {
     openSheet(
@@ -266,7 +288,7 @@ export function TxInfoSheet({
       ) : (
         <dl className="kv num" style={{ marginTop: '.75rem' }}>
           <dt>Jenis</dt>
-          <dd>{KIND_LABELS[currentTx.kind]}</dd>
+          <dd>{kindLabel}</dd>
           {categoryLabel ? (
             <>
               <dt>Kategori</dt>
@@ -310,10 +332,9 @@ export function TxInfoSheet({
         </Card>
       ) : null}
 
-      {currentTx.kind === 'adjustment' ? (
+      {sourcePageNotice ? (
         <p className="plain meta" style={{ marginTop: '.75rem' }}>
-          Catatan ini dibuat dari halaman Dompet. Ubah dari halaman itu supaya
-          saldonya tetap benar.
+          {sourcePageNotice}
         </p>
       ) : null}
 

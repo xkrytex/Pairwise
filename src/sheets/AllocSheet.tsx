@@ -229,6 +229,7 @@ function AllocSheetContent({
   useEffect(() => {
     if (
       validIncomeTx &&
+      planData !== undefined &&
       !alreadyAllocated &&
       !initialFocusDoneRef.current &&
       !isEditingAmount
@@ -236,7 +237,7 @@ function AllocSheetContent({
       initialFocusDoneRef.current = true;
       submitBtnRef.current?.focus({ preventScroll: true });
     }
-  }, [validIncomeTx, alreadyAllocated, isEditingAmount]);
+  }, [validIncomeTx, planData, alreadyAllocated, isEditingAmount]);
   const wallets = useMemo(
     () => (queryData?.status === 'ready' ? queryData.wallets : []),
     [queryData],

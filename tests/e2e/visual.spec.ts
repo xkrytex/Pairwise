@@ -435,10 +435,13 @@ test.describe.serial('Stage 2b visual, accessibility, and keyboard verification'
         occurredOn: prevDay,
       });
 
-      // Previous-week expense so Monday clock shows weekly summary on Beranda
+      // Previous-week expense relative to an in-month Monday so home-weekly never flakes at month boundaries
       const todayDow =
         (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
-      const lastWeekDay = addDays(addDays(today, -todayDow), -3);
+      const thisMon = addDays(today, -todayDow);
+      const mondayInMonth =
+        monthOf(thisMon) === monthOf(today) ? thisMon : addDays(thisMon, 7);
+      const lastWeekDay = addDays(mondayInMonth, -3);
       await writeLocal(
         mainDevice.db,
         'transactions',
@@ -1075,11 +1078,15 @@ test.describe.serial('Stage 2b visual, accessibility, and keyboard verification'
         await mainContext.close();
       }
 
-      // 16. Home on mocked Monday showing BOTH annual cost due reminder and weekly summary
+      // 16. Home on mocked in-month Monday showing BOTH annual cost due reminder and weekly summary
       const todayNow = todayIn('Asia/Jakarta');
       const dowNow =
         (new Date(`${todayNow}T00:00:00Z`).getUTCDay() + 6) % 7;
-      const thisMonday = addDays(todayNow, -dowNow);
+      const rawMonday = addDays(todayNow, -dowNow);
+      const thisMonday =
+        monthOf(rawMonday) === monthOf(todayNow)
+          ? rawMonday
+          : addDays(rawMonday, 7);
       const weeklyContext = await browser.newContext({
         viewport: { width: combo.width, height: combo.height },
         colorScheme: combo.theme,

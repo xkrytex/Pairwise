@@ -240,6 +240,7 @@ describe('Settings (Atur)', () => {
     expect(headings).toEqual([
       'Rumah tangga',
       'Tabungan bawaan',
+      'Pengingat',
       'Tampilan',
       'Data',
     ]);
@@ -948,5 +949,35 @@ describe('Settings (Atur)', () => {
     });
     expect(screen.queryByText('Rina')).toBeNull();
     expect(screen.queryByText(/HP Rina/)).toBeNull();
+  });
+
+  test('renders Ringkasan mingguan switch under Pengingat without iPhone warning and persists to meta', async () => {
+    setStandalone(false);
+    mocks.listMembers.mockResolvedValueOnce(makeHousehold().members);
+
+    renderSettings();
+
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Pengingat' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Di Beranda, Senin sampai Rabu.')).toBeTruthy();
+    expect(screen.queryByText(/Pengingat belum bisa muncul/)).toBeNull();
+
+    const toggle = screen.getByRole('switch', { name: 'Ringkasan mingguan' });
+    await waitFor(() => {
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+    });
+
+    fireEvent.click(toggle);
+    await waitFor(async () => {
+      expect(toggle.getAttribute('aria-checked')).toBe('false');
+      expect((await db.meta.get('weekly:on'))?.value).toBe('0');
+    });
+
+    fireEvent.click(toggle);
+    await waitFor(async () => {
+      expect(toggle.getAttribute('aria-checked')).toBe('true');
+      expect((await db.meta.get('weekly:on'))?.value).toBe('1');
+    });
   });
 });

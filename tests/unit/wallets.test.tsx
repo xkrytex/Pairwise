@@ -1169,4 +1169,72 @@ describe('Wallets screen and sheets', () => {
     );
     expect(screen.getByTestId('nav-probe').textContent).toBe('save::');
   });
+
+  test('includes dana biaya tahunan in savings wallet meta when annual goals exist', async () => {
+    await seedWalletsAndCategories(db);
+    await writeLocal(db, 'wallets', {
+      id: 'w-save',
+      household_id: HOUSEHOLD_ID,
+      name: 'Tabungan',
+      kind: 'savings',
+      owner_user_id: null,
+      currency: 'IDR',
+      opening_balance: '3000000',
+      reconciled_on: null,
+      sort_order: 2,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-1',
+      household_id: HOUSEHOLD_ID,
+      name: 'Dana darurat',
+      kind: 'emergency',
+      target_amount: null,
+      target_months: 6,
+      deadline: null,
+      monthly_contribution: '1000000',
+      opening_amount: '2000000',
+      sort_order: 0,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-2',
+      household_id: HOUSEHOLD_ID,
+      name: 'Sekolah anak',
+      kind: 'regular',
+      target_amount: '5000000',
+      target_months: null,
+      deadline: '2027-06',
+      monthly_contribution: '500000',
+      opening_amount: '1000000',
+      sort_order: 1,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-annual',
+      household_id: HOUSEHOLD_ID,
+      name: 'Pajak motor',
+      kind: 'annual',
+      target_amount: '450000',
+      target_months: null,
+      deadline: '2027-03',
+      monthly_contribution: '0',
+      opening_amount: '150000',
+      sort_order: 2,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+
+    renderWalletsScreen();
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'Dibagi ke 2 tujuan tabungan dan dana biaya tahunan',
+        ),
+      ).toBeTruthy();
+    });
+  });
 });

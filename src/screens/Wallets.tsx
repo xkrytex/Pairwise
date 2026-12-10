@@ -33,6 +33,7 @@ type WalletsQueryResult =
       transactions: TransactionRow[];
       closes: LocalDate[];
       goalCount: number;
+      hasAnnualGoals: boolean;
     }
   | { status: 'error' };
 
@@ -67,7 +68,7 @@ export function Wallets({
   const queryResult = useLiveQuery(
     async (): Promise<WalletsQueryResult> => {
       try {
-        const [wallets, transactions, periodCloses, goalCount] =
+        const [wallets, transactions, periodCloses, goals] =
           await Promise.all([
             activeDb.wallets
               .where('household_id')
@@ -88,14 +89,17 @@ export function Wallets({
               .where('household_id')
               .equals(household.id)
               .filter((g) => g.deleted_at === null)
-              .count(),
+              .toArray(),
           ]);
+        const goalCount = goals.filter((g) => g.kind !== 'annual').length;
+        const hasAnnualGoals = goals.some((g) => g.kind === 'annual');
         return {
           status: 'ready',
           wallets: sortWallets(wallets),
           transactions,
           closes: periodCloses.map((pc) => pc.period_start),
           goalCount,
+          hasAnnualGoals,
         };
       } catch {
         return { status: 'error' };
@@ -136,6 +140,7 @@ export function Wallets({
     [wallets],
   );
   const goalCount = isReady ? queryResult.goalCount : 0;
+  const hasAnnualGoals = isReady ? queryResult.hasAnnualGoals : false;
   const dailyTotal = useMemo(
     () =>
       dailyWallets.reduce(
@@ -269,7 +274,11 @@ export function Wallets({
                         right={formatRupiah(
                           walletBalance(wallet, transactions),
                         )}
-                        meta={`Dibagi ke ${goalCount} tujuan tabungan`}
+                        meta={
+                          hasAnnualGoals
+                            ? `Dibagi ke ${goalCount} tujuan tabungan dan dana biaya tahunan`
+                            : `Dibagi ke ${goalCount} tujuan tabungan`
+                        }
                         restoreKey={`wallet-${wallet.id}`}
                         onClick={() => goTab('save')}
                       />

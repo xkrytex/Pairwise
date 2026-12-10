@@ -185,6 +185,37 @@ export function Settings({
     }
   }, [activeDb]);
 
+  const weeklyMeta = useLiveQuery(async () => {
+    try {
+      const row = await activeDb.meta.get('weekly:on');
+      return row?.value === '0' ? false : true;
+    } catch {
+      return true;
+    }
+  }, [activeDb]);
+  const [weeklyOverride, setWeeklyOverride] = useState<{
+    db: AppDatabase;
+    value: boolean;
+  } | null>(null);
+  const weeklyOn =
+    weeklyOverride && weeklyOverride.db === activeDb
+      ? weeklyOverride.value
+      : (weeklyMeta ?? true);
+
+  async function handleToggleWeekly() {
+    const next = !weeklyOn;
+    setWeeklyOverride({ db: activeDb, value: next });
+    try {
+      await activeDb.meta.put({ key: 'weekly:on', value: next ? '1' : '0' });
+    } catch (err) {
+      console.error(err);
+      if (mountedRef.current) {
+        setWeeklyOverride({ db: activeDb, value: weeklyOn });
+        say('Pengaturan pengingat belum tersimpan. Coba lagi.');
+      }
+    }
+  }
+
   const pendingCount =
     typeof outboxCount === 'number' ? outboxCount : syncStatus.pending;
 
@@ -509,6 +540,28 @@ export function Settings({
               </p>
             </Card>
           )}
+        </div>
+
+        <div className="section">
+          <h2>Pengingat</h2>
+          <Card>
+            <div className="sw-row">
+              <span>
+                <span className="name" id="sw-weekly">
+                  Ringkasan mingguan
+                </span>
+                <span className="meta">Di Beranda, Senin sampai Rabu.</span>
+              </span>
+              <button
+                type="button"
+                className="switch"
+                role="switch"
+                aria-checked={weeklyOn}
+                aria-labelledby="sw-weekly"
+                onClick={() => void handleToggleWeekly()}
+              />
+            </div>
+          </Card>
         </div>
 
         <div className="section">

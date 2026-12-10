@@ -8,8 +8,10 @@ import { todayIn, type LocalDate } from '../lib/dates';
 import { formatRupiah, parseRupiah } from '../lib/money';
 import { incomeTotal, saveTarget } from '../lib/plan';
 import { splitToGoals } from '../lib/savings';
+import { andList } from '../lib/weekly';
 import { saveToGoals } from '../plan/store';
-import { computePlanData } from '../plan/usePlan';
+import { computePlanData, usePlanData } from '../plan/usePlan';
+import { setAsideAnnual } from '../savings/store';
 import {
   toAmount,
   type CategoryRow,
@@ -145,6 +147,7 @@ function AllocSheetContent({
   const activeDb = db ?? getAppDatabase();
   const { say } = useToast();
   const currentToday = today ?? todayIn(household.timezone);
+  const planData = usePlanData(household, currentToday, activeDb);
 
   const [isEditingAmount, setIsEditingAmount] = useState(false);
   const [amountInput, setAmountInput] = useState('');
@@ -281,7 +284,8 @@ function AllocSheetContent({
     if (selectedAmount <= 0n) {
       return [];
     }
-    if (goals.length === 0) {
+    const nonAnnualGoals = goals.filter((g) => g.kind !== 'annual');
+    if (nonAnnualGoals.length === 0) {
       return [
         {
           id: 'preview-darurat',
@@ -290,14 +294,28 @@ function AllocSheetContent({
         },
       ];
     }
-    return splitToGoals(selectedAmount, goals).map((part) => ({
+    return splitToGoals(selectedAmount, nonAnnualGoals).map((part) => ({
       id: part.goal.id,
       name: part.goal.name,
       amount: part.amount,
     }));
   }, [selectedAmount, goals]);
 
-  if (queryData === undefined) {
+  const activeAnnualItems = useMemo(
+    () => (planData ? planData.annual.filter((item) => item.monthly > 0n) : []),
+    [planData],
+  );
+  const annualAmount =
+    !isWindfall &&
+    !isHolding &&
+    planData !== undefined &&
+    !planData.annualSetThisPeriod &&
+    planData.annualTotal > 0n
+      ? planData.annualTotal
+      : 0n;
+  const annualNames = activeAnnualItems.map((item) => item.goal.name);
+
+  if (queryData === undefined || planData === undefined) {
     return (
       <>
         <h2 id={SHEET_TITLE_ID}>Sisihkan ke tabungan</h2>
@@ -492,6 +510,15 @@ function AllocSheetContent({
         monthlyContribution,
       });
 
+      const savedAnnual =
+        annualAmount > 0n
+          ? await setAsideAnnual(activeDb, household.id, {
+              incomeTx: validIncomeTx,
+              today: currentToday,
+              paidBy: currentUserId,
+            })
+          : 0n;
+
       const [
         freshWallets,
         freshCategories,
@@ -531,7 +558,11 @@ function AllocSheetContent({
         periodCloses: freshCloses,
       });
 
-      let toastText = `${formatRupiah(amountToSave)} masuk ke tabungan.`;
+      const totalSavedNow = amountToSave + savedAnnual;
+      let toastText =
+        savedAnnual > 0n
+          ? `${formatRupiah(totalSavedNow)} masuk ke tabungan, termasuk ${formatRupiah(savedAnnual)} untuk biaya tahunan.`
+          : `${formatRupiah(amountToSave)} masuk ke tabungan.`;
       if (updatedPlan.emergency && updatedPlan.emergencyMonths !== null) {
         toastText += ` ${updatedPlan.emergency.name} sekarang cukup untuk ${updatedPlan.emergencyMonths} bulan.`;
       }
@@ -562,14 +593,24 @@ function AllocSheetContent({
       <p className="num">{introText}</p>
 
       <Card className="alloc-list" id="allocList">
-        {breakdownItems.length > 0 ? (
-          breakdownItems.map((item) => (
-            <Row
-              key={item.id}
-              title={item.name}
-              right={formatRupiah(item.amount)}
-            />
-          ))
+        {breakdownItems.length > 0 || annualAmount > 0n ? (
+          <>
+            {breakdownItems.map((item) => (
+              <Row
+                key={item.id}
+                title={item.name}
+                right={formatRupiah(item.amount)}
+              />
+            ))}
+            {annualAmount > 0n ? (
+              <Row
+                key="annual-total"
+                title="Biaya tahunan"
+                right={formatRupiah(annualAmount)}
+                meta={andList(annualNames)}
+              />
+            ) : null}
+          </>
         ) : (
           <p className="empty">Tulis jumlah yang ingin disisihkan.</p>
         )}
@@ -590,6 +631,12 @@ function AllocSheetContent({
           {error}
         </p>
 
+        {annualAmount > 0n ? (
+          <p className="plain meta num">
+            {`Biaya tahunan ${formatRupiah(annualAmount)} ikut disisihkan supaya tidak mendadak di bulan jatuh temponya.`}
+          </p>
+        ) : null}
+
         <button
           ref={submitBtnRef}
           type="submit"
@@ -598,7 +645,7 @@ function AllocSheetContent({
           data-autofocus={isEditingAmount ? undefined : ''}
           disabled={submitting}
         >
-          {`Sisihkan ${formatRupiah(selectedAmount)}`}
+          {`Sisihkan ${formatRupiah(selectedAmount + annualAmount)}`}
         </button>
 
         <div className="btn-row">

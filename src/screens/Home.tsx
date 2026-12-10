@@ -33,8 +33,10 @@ import {
 import { formatRupiah } from '../lib/money';
 import { dayIndex, resolvePeriod } from '../lib/period';
 import { billReminders, salaryReminder } from '../lib/reminders';
+import { weeklySummary, weeklyText } from '../lib/weekly';
 import { usePlanData, type PlanRuleItem } from '../plan/usePlan';
 import { openAllocSheet } from '../sheets/AllocSheet';
+import { openAnnualPaySheet } from '../sheets/AnnualPaySheet';
 import { InstallSheet } from '../sheets/InstallSheet';
 import { PaySheet } from '../sheets/PaySheet';
 import { RecordSheet } from '../sheets/RecordSheet';
@@ -49,6 +51,7 @@ import {
 import {
   toAmount,
   type CategoryRow,
+  type GoalRow,
   type RecurringRuleRow,
   type TransactionRow,
   type WalletRow,
@@ -79,6 +82,9 @@ type HomeQueryResult =
       outbox: OutboxEntry[];
       salarySnoozedOn: LocalDate | null;
       billSnoozed: Map<string, LocalDate>;
+      annualSnoozed: Map<string, LocalDate>;
+      weeklyOn: boolean;
+      weeklyReadStart: LocalDate | null;
     }
   | { status: 'error' };
 
@@ -192,6 +198,9 @@ export function Home({
 
         let salarySnoozedOn: LocalDate | null = null;
         const billSnoozed = new Map<string, LocalDate>();
+        const annualSnoozed = new Map<string, LocalDate>();
+        let weeklyOn = true;
+        let weeklyReadStart: LocalDate | null = null;
         for (const row of metaRows) {
           if (typeof row.value !== 'string') {
             continue;
@@ -203,6 +212,15 @@ export function Home({
             if (ruleId) {
               billSnoozed.set(ruleId, row.value);
             }
+          } else if (row.key.startsWith('snooze:annual:')) {
+            const goalId = row.key.slice('snooze:annual:'.length);
+            if (goalId) {
+              annualSnoozed.set(goalId, row.value);
+            }
+          } else if (row.key === 'weekly:on') {
+            weeklyOn = row.value !== '0';
+          } else if (row.key === 'weekly:read') {
+            weeklyReadStart = row.value;
           }
         }
 
@@ -214,6 +232,9 @@ export function Home({
           outbox,
           salarySnoozedOn,
           billSnoozed,
+          annualSnoozed,
+          weeklyOn,
+          weeklyReadStart,
         };
       } catch {
         return { status: 'error' };
@@ -248,6 +269,13 @@ export function Home({
     () => (hasQueryRows ? queryResult.billSnoozed : new Map<string, LocalDate>()),
     [hasQueryRows, queryResult],
   );
+  const annualSnoozed = useMemo(
+    () =>
+      hasQueryRows ? queryResult.annualSnoozed : new Map<string, LocalDate>(),
+    [hasQueryRows, queryResult],
+  );
+  const weeklyOn = hasQueryRows ? queryResult.weeklyOn : true;
+  const weeklyReadStart = hasQueryRows ? queryResult.weeklyReadStart : null;
 
   const period = planData?.period ?? fallbackPeriod;
   const currentDayIndex = planData?.idx ?? dayIndex(period, currentToday);
@@ -329,6 +357,7 @@ export function Home({
       if (
         tx.kind === 'expense' &&
         tx.rule_id === null &&
+        tx.goal_id === null &&
         inPeriod(tx, period)
       ) {
         total += toAmount(tx.amount);
@@ -428,6 +457,85 @@ export function Home({
     billSnoozed,
   ]);
 
+  const activeAnnualReminders = useMemo(() => {
+    if (!isDataReady || !planData) {
+      return [];
+    }
+    const savingsName = planData.savingsWallet?.name ?? 'Tabungan';
+    return planData.annual
+      .filter(
+        (item) =>
+          item.dueThisMonth &&
+          annualSnoozed.get(item.goal.id) !== currentToday,
+      )
+      .map((item) => {
+        const target =
+          item.goal.target_amount !== null
+            ? toAmount(item.goal.target_amount)
+            : 0n;
+        const shortfall = target > item.balance ? target - item.balance : 0n;
+        return {
+          ...item,
+          target,
+          shortfall,
+          savingsName,
+        };
+      });
+  }, [isDataReady, planData, annualSnoozed, currentToday]);
+
+  const activeWeeklyNotice = useMemo(() => {
+    if (!isDataReady || !planData || !weeklyOn) {
+      return null;
+    }
+    let firstRecordOn: LocalDate | null = null;
+    for (const tx of transactions) {
+      if (firstRecordOn === null || tx.occurred_on < firstRecordOn) {
+        firstRecordOn = tx.occurred_on;
+      }
+    }
+    const savingsWalletIds = new Set(
+      wallets.filter((w) => w.kind === 'savings').map((w) => w.id),
+    );
+    const paidRuleIds = new Set(
+      planData.rules.filter((item) => item.paid).map((item) => item.row.id),
+    );
+    const summary = weeklySummary({
+      today: currentToday,
+      txs: transactions,
+      rules: planData.rules.map((item) => item.row),
+      paidRuleIds,
+      period: planData.period,
+      firstRecordOn,
+      savingsWalletIds,
+    });
+    if (
+      !summary.showToday ||
+      summary.total <= 0n ||
+      weeklyReadStart === summary.start
+    ) {
+      return null;
+    }
+    const categoryNames = new Map(categories.map((c) => [c.id, c.name]));
+    const text = weeklyText(summary, {
+      category: (id) => categoryNames.get(id) ?? 'Tanpa kategori',
+      bill: (rule) => rule.name,
+    });
+    return {
+      start: summary.start,
+      title: text.title,
+      body: text.body,
+    };
+  }, [
+    isDataReady,
+    planData,
+    weeklyOn,
+    weeklyReadStart,
+    transactions,
+    wallets,
+    categories,
+    currentToday,
+  ]);
+
   const unpaidBills = useMemo(() => {
     if (!planData) {
       return [];
@@ -492,6 +600,34 @@ export function Home({
         value: currentToday,
       });
       say(`Diingatkan lagi besok. ${rule.name} belum dibayar.`);
+    } catch (err) {
+      console.error(err);
+      say('Belum bisa disimpan. Coba lagi.');
+    }
+  }
+
+  async function handleSnoozeAnnual(goal: GoalRow) {
+    try {
+      await activeDb.meta.put({
+        key: `snooze:annual:${goal.id}`,
+        value: currentToday,
+      });
+      headlineRef.current?.focus({ preventScroll: true });
+      say(`Diingatkan lagi besok. ${goal.name} belum dibayar.`);
+    } catch (err) {
+      console.error(err);
+      say('Belum bisa disimpan. Coba lagi.');
+    }
+  }
+
+  async function handleMarkWeeklyRead(weekStart: LocalDate) {
+    try {
+      await activeDb.meta.put({
+        key: 'weekly:read',
+        value: weekStart,
+      });
+      headlineRef.current?.focus({ preventScroll: true });
+      say('Ringkasan minggu lalu disembunyikan. Muncul lagi Senin depan.');
     } catch (err) {
       console.error(err);
       say('Belum bisa disimpan. Coba lagi.');
@@ -772,6 +908,47 @@ export function Home({
           </Notice>
         ))}
 
+        {activeAnnualReminders.map((item) => (
+          <Notice
+            key={item.goal.id}
+            tone={item.shortfall > 0n ? 'red' : 'default'}
+            title={`${item.goal.name} jatuh tempo bulan ini`}
+            actions={
+              <>
+                <button
+                  type="button"
+                  className="primary"
+                  onClick={(event) =>
+                    openAnnualPaySheet({
+                      openSheet,
+                      closeSheet,
+                      goalId: item.goal.id,
+                      household,
+                      currentUserId,
+                      db: activeDb,
+                      today: currentToday,
+                      opener: event.currentTarget,
+                    })
+                  }
+                >
+                  Sudah dibayar
+                </button>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => void handleSnoozeAnnual(item.goal)}
+                >
+                  Belum
+                </button>
+              </>
+            }
+          >
+            {item.shortfall > 0n
+              ? `${formatRupiah(item.target)}. Terkumpul ${formatRupiah(item.balance)} di ${item.savingsName}, kurang ${formatRupiah(item.shortfall)}. Kekurangannya dibayar dari dompet harian.`
+              : `${formatRupiah(item.target)}. Sudah terkumpul ${formatRupiah(item.balance)} di ${item.savingsName}.`}
+          </Notice>
+        ))}
+
         {pendingIncome ? (
           <Notice
             tone="red"
@@ -806,6 +983,23 @@ export function Home({
             }
           >
             {`${pendingIncomeLabel} ${formatRupiah(toAmount(pendingIncome.tx.amount))} sudah tercatat, tetapi belum ada yang masuk ke tabungan.`}
+          </Notice>
+        ) : null}
+
+        {activeWeeklyNotice ? (
+          <Notice
+            title={activeWeeklyNotice.title}
+            actions={
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => void handleMarkWeeklyRead(activeWeeklyNotice.start)}
+              >
+                Sudah dibaca
+              </button>
+            }
+          >
+            {activeWeeklyNotice.body}
           </Notice>
         ) : null}
 

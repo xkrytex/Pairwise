@@ -1365,4 +1365,230 @@ describe('AllocSheet', () => {
     });
     expect(screen.queryByText(/belum disisihkan/)).toBeNull();
   });
+
+  test('includes annual cost row on regular salary, edits savings only, and skips on windfall or second salary', async () => {
+    await seedWalletsAndCategories(db);
+    await writeLocal(db, 'wallets', {
+      id: 'w-jago',
+      household_id: HOUSEHOLD_ID,
+      name: 'Tabungan Jago',
+      kind: 'savings',
+      owner_user_id: null,
+      currency: 'IDR',
+      opening_balance: '0',
+      reconciled_on: null,
+      sort_order: 2,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-darurat',
+      household_id: HOUSEHOLD_ID,
+      name: 'Dana darurat',
+      kind: 'emergency',
+      target_amount: null,
+      target_months: 6,
+      deadline: null,
+      monthly_contribution: '1600000',
+      opening_amount: '10000000',
+      sort_order: 0,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-stnk',
+      household_id: HOUSEHOLD_ID,
+      name: 'Pajak motor',
+      kind: 'annual',
+      target_amount: '450000',
+      target_months: null,
+      deadline: '2027-03',
+      monthly_contribution: '0',
+      opening_amount: '150000',
+      sort_order: 1,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-spp',
+      household_id: HOUSEHOLD_ID,
+      name: 'Daftar ulang sekolah',
+      kind: 'annual',
+      target_amount: '1200000',
+      target_months: null,
+      deadline: '2027-07',
+      monthly_contribution: '0',
+      opening_amount: '300000',
+      sort_order: 2,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    await writeLocal(db, 'goals', {
+      id: 'g-pbb',
+      household_id: HOUSEHOLD_ID,
+      name: 'PBB rumah',
+      kind: 'annual',
+      target_amount: '380000',
+      target_months: null,
+      deadline: '2027-08',
+      monthly_contribution: '0',
+      opening_amount: '0',
+      sort_order: 3,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+
+    const gajiTx = await writeLocal(db, 'transactions', {
+      id: 'tx-gaji-annual',
+      household_id: HOUSEHOLD_ID,
+      kind: 'income',
+      occurred_on: '2026-12-08',
+      wallet_id: 'w-bca',
+      to_wallet_id: null,
+      amount: '8000000',
+      category_id: 'cat-gaji',
+      paid_by: ADMIN_ID,
+      note: 'Gaji',
+      tags: [],
+      parent_id: null,
+      splits: null,
+      goal_id: null,
+      rule_id: null,
+      debt_id: null,
+      deleted_at: null,
+      created_at: '2026-12-08T02:00:00.000Z',
+    });
+
+    const onClose = vi.fn();
+    const first = renderInsideProviders(
+      <AllocSheet
+        incomeTxId={gajiTx.id}
+        household={makeHousehold()}
+        currentUserId={ADMIN_ID}
+        db={db}
+        today="2026-12-08"
+        onClose={onClose}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Sisihkan Rp1.877.000' }),
+      ).toBeTruthy();
+    });
+    expect(screen.getByText('Biaya tahunan')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Biaya tahunan Rp277.000 ikut disisihkan supaya tidak mendadak di bulan jatuh temponya.',
+      ),
+    ).toBeTruthy();
+
+    // Editing amount changes only savings portion (1.600.000 -> 2.000.000, button = 2.277.000)
+    fireEvent.click(screen.getByRole('button', { name: 'Ubah jumlah' }));
+    fireEvent.change(screen.getByLabelText('Jumlah yang disisihkan'), {
+      target: { value: '1600000' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Sisihkan Rp1.877.000' }),
+    );
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole('status').textContent).toContain(
+      'Rp1.877.000 masuk ke tabungan, termasuk Rp277.000 untuk biaya tahunan.',
+    );
+    first.unmount();
+
+    // Second salary in same period -> NO annual cost row
+    const secondGajiTx = await writeLocal(db, 'transactions', {
+      id: 'tx-gaji-second',
+      household_id: HOUSEHOLD_ID,
+      kind: 'income',
+      occurred_on: '2026-12-10',
+      wallet_id: 'w-bca',
+      to_wallet_id: null,
+      amount: '8000000',
+      category_id: 'cat-gaji',
+      paid_by: ADMIN_ID,
+      note: 'Gaji kedua',
+      tags: [],
+      parent_id: null,
+      splits: null,
+      goal_id: null,
+      rule_id: null,
+      debt_id: null,
+      deleted_at: null,
+      created_at: '2026-12-10T02:00:00.000Z',
+    });
+
+    const second = renderInsideProviders(
+      <AllocSheet
+        incomeTxId={secondGajiTx.id}
+        household={makeHousehold()}
+        currentUserId={ADMIN_ID}
+        db={db}
+        today="2026-12-10"
+        onClose={() => {}}
+      />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Sisihkan Rp1.600.000' }),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText('Biaya tahunan')).toBeNull();
+    second.unmount();
+
+    // Windfall in next period -> NO annual cost row even though annual not yet set aside in that period
+    const windfallCat = await writeLocal(db, 'categories', {
+      id: 'cat-thr',
+      household_id: HOUSEHOLD_ID,
+      name: 'Uang tak terduga',
+      kind: 'income',
+      parent_id: null,
+      icon: null,
+      group_kind: null,
+      sort_order: 2,
+      deleted_at: null,
+      created_at: '2026-11-25T00:00:00.000Z',
+    });
+    const thrTx = await writeLocal(db, 'transactions', {
+      id: 'tx-thr',
+      household_id: HOUSEHOLD_ID,
+      kind: 'income',
+      occurred_on: '2026-12-26',
+      wallet_id: 'w-bca',
+      to_wallet_id: null,
+      amount: '4000000',
+      category_id: windfallCat.id,
+      paid_by: ADMIN_ID,
+      note: 'THR',
+      tags: [],
+      parent_id: null,
+      splits: null,
+      goal_id: null,
+      rule_id: null,
+      debt_id: null,
+      deleted_at: null,
+      created_at: '2026-12-26T02:00:00.000Z',
+    });
+
+    renderInsideProviders(
+      <AllocSheet
+        incomeTxId={thrTx.id}
+        household={makeHousehold()}
+        currentUserId={ADMIN_ID}
+        db={db}
+        today="2026-12-26"
+        onClose={() => {}}
+      />,
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: 'Sisihkan Rp2.000.000' }),
+      ).toBeTruthy();
+    });
+    expect(screen.queryByText('Biaya tahunan')).toBeNull();
+  });
 });

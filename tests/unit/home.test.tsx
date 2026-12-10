@@ -1595,4 +1595,174 @@ describe('Home stage 2a', () => {
       expect(screen.queryByText('Hari terakhir periode ini')).toBeNull();
     });
   });
+
+  test('shows annual due notice with shortfall, snooze, and pay sheet flow', async () => {
+    await db.wallets.bulkAdd([
+      makeWallet('w-bca', 'BCA Kamu', 'bank', '3000000', { sort_order: 0 }),
+      makeWallet('w-jago', 'Tabungan Jago', 'savings', '0', { sort_order: 1 }),
+    ]);
+    await db.goals.add({
+      id: 'g-stnk',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-25T00:00:00.000Z',
+      name: 'Pajak motor',
+      kind: 'annual',
+      target_amount: '450000',
+      target_months: null,
+      deadline: '2026-12',
+      monthly_contribution: '0',
+      opening_amount: '300000',
+      sort_order: 1,
+    });
+
+    const { container } = renderHome({ today: '2026-12-08' });
+
+    await waitFor(() => {
+      expect(screen.getByText('Pajak motor jatuh tempo bulan ini')).toBeTruthy();
+    });
+
+    const notice = screen
+      .getByText('Pajak motor jatuh tempo bulan ini')
+      .closest('.notice');
+    expect(notice?.classList.contains('red')).toBe(true);
+    expect(notice?.textContent).toContain(
+      'Rp450.000. Terkumpul Rp300.000 di Tabungan Jago, kurang Rp150.000. Kekurangannya dibayar dari dompet harian.',
+    );
+
+    // Clicking "Sudah dibayar" opens AnnualPaySheet and records payment
+    fireEvent.click(
+      within(notice as HTMLElement).getByRole('button', {
+        name: 'Sudah dibayar',
+      }),
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => {
+      expect(
+        within(dialog).getByText(
+          'Rp300.000 dari Tabungan Jago, kurang Rp150.000 dari dompet harian.',
+        ),
+      ).toBeTruthy();
+    });
+
+    fireEvent.click(
+      within(dialog).getByRole('button', { name: 'Tandai dibayar' }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('status').textContent).toBe(
+        'Pajak motor Rp450.000 tercatat dibayar. Rp150.000 dari BCA Kamu. Jatuh tempo berikutnya Des 2027.',
+      );
+    });
+    expect(screen.queryByText('Pajak motor jatuh tempo bulan ini')).toBeNull();
+
+    // Separate annual goal snooze hides notice until tomorrow
+    await db.goals.add({
+      id: 'g-pbb',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000002-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 2,
+      created_at: '2026-11-25T00:00:00.000Z',
+      name: 'PBB rumah',
+      kind: 'annual',
+      target_amount: '380000',
+      target_months: null,
+      deadline: '2026-12',
+      monthly_contribution: '0',
+      opening_amount: '380000',
+      sort_order: 2,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('PBB rumah jatuh tempo bulan ini')).toBeTruthy();
+    });
+    const pbbNotice = screen
+      .getByText('PBB rumah jatuh tempo bulan ini')
+      .closest('.notice') as HTMLElement;
+    expect(pbbNotice.classList.contains('red')).toBe(false);
+    fireEvent.click(within(pbbNotice).getByRole('button', { name: 'Belum' }));
+
+    await waitFor(() => {
+      expect(screen.queryByText('PBB rumah jatuh tempo bulan ini')).toBeNull();
+    });
+    expect(screen.getByRole('status').textContent).toBe(
+      'Diingatkan lagi besok. PBB rumah belum dibayar.',
+    );
+    expect((await db.meta.get('snooze:annual:g-pbb'))?.value).toBe('2026-12-08');
+    expect(container).toBeTruthy();
+  });
+
+  test('shows weekly summary on Monday, hides on Sudah dibaca, Thursday, or when switch is off', async () => {
+    await db.wallets.add(
+      makeWallet('w-bca', 'BCA Kamu', 'bank', '3000000', { sort_order: 0 }),
+    );
+    await db.categories.add({
+      id: 'cat-dapur',
+      household_id: HOUSEHOLD_ID,
+      hlc: '000000000000001-00000-00000000000000000000000000000000',
+      updated_by: ADMIN_ID,
+      deleted_at: null,
+      server_seq: 1,
+      created_at: '2026-11-25T00:00:00.000Z',
+      name: 'Dapur',
+      kind: 'expense',
+      parent_id: null,
+      icon: null,
+      group_kind: 'needs',
+      sort_order: 0,
+    });
+    await db.transactions.add(
+      makeTx('tx-prev-week', {
+        occurred_on: '2026-12-02',
+        wallet_id: 'w-bca',
+        category_id: 'cat-dapur',
+        amount: '250000',
+        note: 'Belanja pasar',
+      }),
+    );
+
+    // Monday 2026-12-07 -> shows weekly summary for 30 Nov .. 6 Des
+    const first = renderHome({ today: '2026-12-07' });
+    await waitFor(() => {
+      expect(
+        screen.getByText('Ringkasan minggu lalu, 30 Nov sampai 6 Des'),
+      ).toBeTruthy();
+    });
+    expect(screen.getByText(/Terbesar: Dapur Rp250\.000\./)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sudah dibaca' }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText('Ringkasan minggu lalu, 30 Nov sampai 6 Des'),
+      ).toBeNull();
+    });
+    expect(screen.getByRole('status').textContent).toBe(
+      'Ringkasan minggu lalu disembunyikan. Muncul lagi Senin depan.',
+    );
+    expect((await db.meta.get('weekly:read'))?.value).toBe('2026-11-30');
+    first.unmount();
+
+    // Clear read mark, test Thursday 2026-12-10 -> hidden
+    await db.meta.delete('weekly:read');
+    const second = renderHome({ today: '2026-12-10' });
+    await waitFor(() => {
+      expect(screen.getByText('Dompet harian')).toBeTruthy();
+    });
+    expect(screen.queryByText(/Ringkasan minggu lalu/)).toBeNull();
+    second.unmount();
+
+    // Monday with weekly:on = '0' -> hidden
+    await db.meta.put({ key: 'weekly:on', value: '0' });
+    renderHome({ today: '2026-12-07' });
+    await waitFor(() => {
+      expect(screen.getByText('Dompet harian')).toBeTruthy();
+    });
+    expect(screen.queryByText(/Ringkasan minggu lalu/)).toBeNull();
+  });
 });

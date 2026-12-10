@@ -1,3 +1,4 @@
+import Dexie from 'dexie';
 import { notifySyncWrite } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import { annualMonthly, nextDeadline } from '../lib/annual';
@@ -473,6 +474,98 @@ export async function deleteAnnual(
   return { movedTo, amount: movedAmount };
 }
 
+function canReuseStores(
+  db: AppDatabase,
+  requiredStores: readonly string[],
+): boolean {
+  const tx = Dexie.currentTransaction;
+  if (!tx || !tx.active || tx.db !== db || tx.mode !== 'readwrite') {
+    return false;
+  }
+  const activeStores = new Set(tx.storeNames);
+  return requiredStores.every((store) => activeStores.has(store));
+}
+
+async function setAsideAnnualInTx(
+  db: AppDatabase,
+  householdId: string,
+  args: {
+    incomeTx: TransactionRow;
+    today: LocalDate;
+    paidBy: string;
+  },
+  nowMs: number,
+): Promise<{ total: bigint; wrote: boolean }> {
+  let total = 0n;
+  let wrote = false;
+
+  const [savingsIds, activeTxs, activeAnnual] = await Promise.all([
+    savingsWalletIdSet(db, householdId),
+    db.transactions
+      .where('household_id')
+      .equals(householdId)
+      .filter((tx) => tx.deleted_at === null)
+      .toArray(),
+    db.goals
+      .where('household_id')
+      .equals(householdId)
+      .filter((g) => g.deleted_at === null && g.kind === 'annual')
+      .toArray(),
+  ]);
+
+  const planned = activeAnnual
+    .sort(compareGoals)
+    .map((goal) => ({
+      goal,
+      monthly: annualMonthly(
+        goal,
+        goalBalance(goal, activeTxs, savingsIds),
+        args.today,
+      ),
+    }))
+    .filter((item) => item.monthly > 0n);
+
+  if (planned.length === 0) {
+    return { total, wrote };
+  }
+
+  const ensured = await ensureSavings(db, householdId, {
+    monthlyContribution: 0n,
+  });
+
+  for (const item of planned) {
+    await writeLocal(
+      db,
+      'transactions',
+      {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        kind: 'transfer',
+        occurred_on: args.incomeTx.occurred_on,
+        wallet_id: args.incomeTx.wallet_id,
+        to_wallet_id: ensured.wallet.id,
+        amount: item.monthly.toString(),
+        category_id: null,
+        paid_by: args.paidBy,
+        note: 'Disisihkan untuk biaya tahunan',
+        tags: [],
+        parent_id: args.incomeTx.id,
+        splits: null,
+        goal_id: item.goal.id,
+        rule_id: null,
+        debt_id: null,
+        deleted_at: null,
+        created_at: new Date(nowMs).toISOString(),
+      },
+      nowMs,
+    );
+    total += item.monthly;
+    wrote = true;
+  }
+
+  return { total, wrote };
+}
+
 export async function setAsideAnnual(
   db: AppDatabase,
   householdId: string,
@@ -483,83 +576,32 @@ export async function setAsideAnnual(
   },
 ): Promise<bigint> {
   const nowMs = Date.now();
-  let total = 0n;
-  let wrote = false;
+  const requiredStores = [
+    'wallets',
+    'goals',
+    'transactions',
+    'outbox',
+    'meta',
+  ] as const;
 
+  if (canReuseStores(db, requiredStores)) {
+    const { total } = await setAsideAnnualInTx(db, householdId, args, nowMs);
+    return total;
+  }
+
+  let result!: { total: bigint; wrote: boolean };
   await db.transaction(
     'rw',
     [db.wallets, db.goals, db.transactions, db.outbox, db.meta],
     async () => {
-      const [savingsIds, activeTxs, activeAnnual] = await Promise.all([
-        savingsWalletIdSet(db, householdId),
-        db.transactions
-          .where('household_id')
-          .equals(householdId)
-          .filter((tx) => tx.deleted_at === null)
-          .toArray(),
-        db.goals
-          .where('household_id')
-          .equals(householdId)
-          .filter((g) => g.deleted_at === null && g.kind === 'annual')
-          .toArray(),
-      ]);
-
-      const planned = activeAnnual
-        .sort(compareGoals)
-        .map((goal) => ({
-          goal,
-          monthly: annualMonthly(
-            goal,
-            goalBalance(goal, activeTxs, savingsIds),
-            args.today,
-          ),
-        }))
-        .filter((item) => item.monthly > 0n);
-
-      if (planned.length === 0) {
-        return;
-      }
-
-      const ensured = await ensureSavings(db, householdId, {
-        monthlyContribution: 0n,
-      });
-
-      for (const item of planned) {
-        await writeLocal(
-          db,
-          'transactions',
-          {
-            id: crypto.randomUUID(),
-            household_id: householdId,
-            kind: 'transfer',
-            occurred_on: args.incomeTx.occurred_on,
-            wallet_id: args.incomeTx.wallet_id,
-            to_wallet_id: ensured.wallet.id,
-            amount: item.monthly.toString(),
-            category_id: null,
-            paid_by: args.paidBy,
-            note: 'Disisihkan untuk biaya tahunan',
-            tags: [],
-            parent_id: args.incomeTx.id,
-            splits: null,
-            goal_id: item.goal.id,
-            rule_id: null,
-            debt_id: null,
-            deleted_at: null,
-            created_at: new Date(nowMs).toISOString(),
-          },
-          nowMs,
-        );
-        total += item.monthly;
-        wrote = true;
-      }
+      result = await setAsideAnnualInTx(db, householdId, args, nowMs);
     },
   );
 
-  if (wrote) {
+  if (result.wrote) {
     notifySyncWrite();
   }
-  return total;
+  return result.total;
 }
 
 export async function payAnnual(

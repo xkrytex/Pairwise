@@ -536,6 +536,66 @@ export async function ensureSavings(
   return { wallet: result.wallet, emergency: result.emergency };
 }
 
+async function saveToGoalsInTx(
+  db: AppDatabase,
+  householdId: string,
+  args: {
+    incomeTx: TransactionRow;
+    amount: bigint;
+    label: string;
+    paidBy: string;
+    monthlyContribution: bigint;
+  },
+  nowMs: number,
+): Promise<{ parts: Array<{ goal: GoalRow; amount: bigint }>; wrote: boolean }> {
+  const ensured = await ensureSavingsInTx(
+    db,
+    householdId,
+    { monthlyContribution: args.monthlyContribution },
+    nowMs,
+  );
+  let wrote = ensured.wrote;
+
+  const activeGoals = await db.goals
+    .where('household_id')
+    .equals(householdId)
+    .filter((goal) => goal.deleted_at === null)
+    .toArray();
+
+  const parts = splitToGoals(args.amount, activeGoals);
+  const note = `Disisihkan dari ${args.label.trim().toLowerCase()}`;
+
+  for (const part of parts) {
+    await writeLocal(
+      db,
+      'transactions',
+      {
+        id: crypto.randomUUID(),
+        household_id: householdId,
+        kind: 'transfer',
+        occurred_on: args.incomeTx.occurred_on,
+        wallet_id: args.incomeTx.wallet_id,
+        to_wallet_id: ensured.wallet.id,
+        amount: part.amount.toString(),
+        category_id: null,
+        paid_by: args.paidBy,
+        note,
+        tags: [],
+        parent_id: args.incomeTx.id,
+        splits: null,
+        goal_id: part.goal.id,
+        rule_id: null,
+        deleted_at: null,
+        created_at: new Date(nowMs).toISOString(),
+      },
+      nowMs,
+    );
+    wrote = true;
+  }
+
+  return { parts, wrote };
+}
+
 export async function saveToGoals(
   db: AppDatabase,
   householdId: string,
@@ -548,65 +608,33 @@ export async function saveToGoals(
   },
 ): Promise<{ parts: Array<{ goal: GoalRow; amount: bigint }> }> {
   const nowMs = Date.now();
-  let parts: Array<{ goal: GoalRow; amount: bigint }> = [];
-  let wrote = false;
+  const requiredStores = [
+    'wallets',
+    'goals',
+    'transactions',
+    'outbox',
+    'meta',
+  ] as const;
 
+  if (canReuseStores(db, requiredStores)) {
+    const { parts } = await saveToGoalsInTx(db, householdId, args, nowMs);
+    return { parts };
+  }
+
+  let result!: { parts: Array<{ goal: GoalRow; amount: bigint }>; wrote: boolean };
   await db.transaction(
     'rw',
     [db.wallets, db.goals, db.transactions, db.outbox, db.meta],
     async () => {
-      const ensured = await ensureSavingsInTx(
-        db,
-        householdId,
-        { monthlyContribution: args.monthlyContribution },
-        nowMs,
-      );
-      wrote = ensured.wrote;
-
-      const activeGoals = await db.goals
-        .where('household_id')
-        .equals(householdId)
-        .filter((goal) => goal.deleted_at === null)
-        .toArray();
-
-      parts = splitToGoals(args.amount, activeGoals);
-      const note = `Disisihkan dari ${args.label.trim().toLowerCase()}`;
-
-      for (const part of parts) {
-        await writeLocal(
-          db,
-          'transactions',
-          {
-            id: crypto.randomUUID(),
-            household_id: householdId,
-            kind: 'transfer',
-            occurred_on: args.incomeTx.occurred_on,
-            wallet_id: args.incomeTx.wallet_id,
-            to_wallet_id: ensured.wallet.id,
-            amount: part.amount.toString(),
-            category_id: null,
-            paid_by: args.paidBy,
-            note,
-            tags: [],
-            parent_id: args.incomeTx.id,
-            splits: null,
-            goal_id: part.goal.id,
-            rule_id: null,
-            deleted_at: null,
-            created_at: new Date(nowMs).toISOString(),
-          },
-          nowMs,
-        );
-        wrote = true;
-      }
+      result = await saveToGoalsInTx(db, householdId, args, nowMs);
     },
   );
 
-  if (wrote) {
+  if (result.wrote) {
     notifySyncWrite();
   }
 
-  return { parts };
+  return { parts: result.parts };
 }
 
 export type ClosePeriodEarlySalary = {

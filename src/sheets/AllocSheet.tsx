@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { getAppDatabase } from '../auth/session';
+import { getAppDatabase, notifySyncWrite } from '../auth/session';
 import type { AppDatabase } from '../db/database';
 import { normalizeCategoryName } from '../household/defaults';
 import { activeMembers, type Household } from '../household/household';
@@ -530,6 +530,7 @@ function AllocSheetContent({
           }
         },
       );
+      notifySyncWrite();
 
       const [
         freshWallets,

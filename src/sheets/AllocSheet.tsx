@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { getAppDatabase, notifySyncWrite } from '../auth/session';
 import type { AppDatabase } from '../db/database';
@@ -226,7 +233,7 @@ function AllocSheetContent({
   const alreadyAllocated =
     queryData?.status === 'ready' ? queryData.alreadyAllocated : false;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (
       validIncomeTx &&
       planData !== undefined &&

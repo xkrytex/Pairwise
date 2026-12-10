@@ -1,7 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { createDebt, payDebt } from '../../src/debts/store';
+import { debtRemaining } from '../../src/lib/debts';
 import { periodFor } from '../../src/lib/period';
 import { budgetFor } from '../../src/lib/plan';
+import { goalBalance } from '../../src/lib/savings';
 import { setBudget } from '../../src/plan/store';
+import { saveAnnual, setAsideAnnual } from '../../src/savings/store';
 import {
   pendingCount,
   softDelete,
@@ -882,5 +886,185 @@ describe('two-device integration against local Supabase', () => {
 
     expect(budgetFor(husbandBudgets, jajan.id, period.start)).toBe(850_000n);
     expect(budgetFor(wifeBudgets, jajan.id, period.start)).toBe(850_000n);
+  });
+
+  test('Stage 2b: concurrent offline partial debt payments on two devices both count after sync', async () => {
+    const setup = await setupHousehold({ withOutsider: false });
+    registerCleanup(setup.cleanup);
+    const { husband, wife, householdId } = setup;
+
+    const wallet = await writeLocal(
+      husband.db,
+      'wallets',
+      makeWalletInput(householdId, {
+        name: 'BCA Utang',
+        opening_balance: '3000000',
+      }),
+    );
+    const debt = await createDebt(husband.db, householdId, {
+      direction: 'owe',
+      name: 'Kak Dewi',
+      amount: 1_000_000n,
+      walletId: wallet.id,
+      promise: null,
+      paidBy: husband.userId,
+      occurredOn: '2026-12-08',
+    });
+
+    await husband.engine.syncNow();
+    await wife.engine.syncNow();
+    expect(await wife.db.debts.get(debt.id)).toBeDefined();
+
+    husband.setOffline(true);
+    wife.setOffline(true);
+
+    const wifeDebt = (await wife.db.debts.get(debt.id))!;
+    await payDebt(wife.db, householdId, {
+      debt: wifeDebt,
+      amount: 300_000n,
+      walletId: wallet.id,
+      paidBy: wife.userId,
+      occurredOn: '2026-12-08',
+    });
+    await payDebt(husband.db, householdId, {
+      debt,
+      amount: 200_000n,
+      walletId: wallet.id,
+      paidBy: husband.userId,
+      occurredOn: '2026-12-08',
+    });
+
+    husband.setOffline(false);
+    wife.setOffline(false);
+
+    await husband.engine.syncNow();
+    await wife.engine.syncNow();
+    await husband.engine.syncNow();
+
+    expect(await pendingCount(husband.db)).toBe(0);
+    expect(await pendingCount(wife.db)).toBe(0);
+
+    const husbandTxs = await husband.db.transactions.toArray();
+    const wifeTxs = await wife.db.transactions.toArray();
+    const husbandFinalDebt = (await husband.db.debts.get(debt.id))!;
+    const wifeFinalDebt = (await wife.db.debts.get(debt.id))!;
+
+    expect(debtRemaining(husbandFinalDebt, husbandTxs)).toBe(500_000n);
+    expect(debtRemaining(wifeFinalDebt, wifeTxs)).toBe(500_000n);
+  });
+
+  test('Stage 2b: annual cost added and set aside on device A syncs collected fund to device B', async () => {
+    const setup = await setupHousehold({ withOutsider: false });
+    registerCleanup(setup.cleanup);
+    const { husband, wife, householdId } = setup;
+
+    const wallet = await writeLocal(
+      husband.db,
+      'wallets',
+      makeWalletInput(householdId, {
+        name: 'BCA Tahunan',
+        opening_balance: '8000000',
+      }),
+    );
+    const goal = await saveAnnual(husband.db, householdId, {
+      name: 'Pajak motor',
+      amount: 450_000n,
+      deadline: '2027-03',
+      collected: 150_000n,
+    });
+    const salaryTx = await writeLocal(
+      husband.db,
+      'transactions',
+      makeTransactionInput(householdId, wallet.id, {
+        kind: 'income',
+        occurred_on: '2026-12-08',
+        amount: '8000000',
+        note: 'Gaji',
+      }),
+    );
+    const setAside = await setAsideAnnual(husband.db, householdId, {
+      incomeTx: salaryTx,
+      today: '2026-12-08',
+      paidBy: husband.userId,
+    });
+    expect(setAside).toBe(100_000n);
+
+    await husband.engine.syncNow();
+    expect(await pendingCount(husband.db)).toBe(0);
+
+    await wife.engine.syncNow();
+    expect(await pendingCount(wife.db)).toBe(0);
+
+    const wifeGoal = await wife.db.goals.get(goal.id);
+    expect(wifeGoal).toBeDefined();
+    expect(wifeGoal?.kind).toBe('annual');
+    expect(wifeGoal?.deadline).toBe('2027-03');
+
+    const wifeWallets = await wife.db.wallets.toArray();
+    const wifeSavingsIds = new Set(
+      wifeWallets.filter((w) => w.kind === 'savings').map((w) => w.id),
+    );
+    const wifeTxs = await wife.db.transactions.toArray();
+    expect(goalBalance(wifeGoal!, wifeTxs, wifeSavingsIds)).toBe(250_000n);
+  });
+
+  test('Stage 2b: removed member cannot push or pull while admin continues syncing normally', async () => {
+    const setup = await setupHousehold({ withOutsider: false });
+    registerCleanup(setup.cleanup);
+    const { husband, wife, householdId, admin } = setup;
+
+    const wallet = await writeLocal(
+      husband.db,
+      'wallets',
+      makeWalletInput(householdId, { name: 'BCA Bersama' }),
+    );
+    await husband.engine.syncNow();
+    await wife.engine.syncNow();
+    expect(await wife.db.wallets.get(wallet.id)).toBeDefined();
+
+    // Remove wife via service_role RPC (same DB operation called by manage-members Edge Function)
+    const { error: removeErr } = await admin.rpc('remove_member', {
+      p_household_id: householdId,
+      p_user_id: wife.userId,
+    });
+    expect(removeErr).toBeNull();
+
+    // Wife attempts to push a local transaction -> rejected by server, stays in outbox
+    const wifeTx = await writeLocal(
+      wife.db,
+      'transactions',
+      makeTransactionInput(householdId, wallet.id, {
+        amount: '30000',
+        note: 'Catatan setelah dihapus',
+      }),
+    );
+    await wife.engine.syncNow();
+    expect(wife.statusStore.get().state).toBe('error');
+    expect(await pendingCount(wife.db)).toBe(1);
+
+    // Husband creates a new transaction and syncs normally
+    const husbandTx = await writeLocal(
+      husband.db,
+      'transactions',
+      makeTransactionInput(householdId, wallet.id, {
+        amount: '45000',
+        note: 'Catatan admin tetap jalan',
+      }),
+    );
+    await husband.engine.syncNow();
+    expect(husband.statusStore.get().state).toBe('synced');
+    expect(await pendingCount(husband.db)).toBe(0);
+
+    // Wife cannot see husband's new transaction when pulling directly
+    const pulled = await pullChanges(wife.db, wife.transport);
+    expect(pulled.received).toBe(0);
+    expect(await wife.db.transactions.get(husbandTx.id)).toBeUndefined();
+
+    // Server never accepted wife's post-removal transaction
+    const { data: serverWifeRows } = await admin
+      .from('transactions')
+      .select('id')
+      .eq('id', wifeTx.id);
+    expect(serverWifeRows).toHaveLength(0);
   });
 });

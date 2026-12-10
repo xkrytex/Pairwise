@@ -3,6 +3,7 @@ import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { createDebt } from '../../src/debts/store';
 import { seedCategories } from '../../src/household/defaults';
 import {
   createHousehold,
@@ -10,8 +11,10 @@ import {
   updateHouseholdSetup,
 } from '../../src/household/household';
 import { addDays, todayIn } from '../../src/lib/dates';
+import { addMonths, monthOf } from '../../src/lib/months';
 import { periodFor } from '../../src/lib/period';
 import { ensureSavings, saveRule, setBudget } from '../../src/plan/store';
+import { saveAnnual, saveGoal } from '../../src/savings/store';
 import { writeLocal } from '../../src/sync/local-write';
 import {
   createAdminClient,
@@ -136,7 +139,7 @@ async function signInAndCaptureState(
   }
 }
 
-test.describe.serial('Stage 2a visual, accessibility, and keyboard verification', () => {
+test.describe.serial('Stage 2b visual, accessibility, and keyboard verification', () => {
   const suffix = crypto.randomUUID().slice(0, 8);
   const password = `VisualPass-${suffix}!`;
 
@@ -365,12 +368,24 @@ test.describe.serial('Stage 2a visual, accessibility, and keyboard verification'
         remainingCount: null,
       });
       await saveRule(mainDevice.db, mainHhId, {
+        name: 'Cicilan motor',
+        amount: 850_000n,
+        dayOfMonth: 18,
+        walletId: bca.id,
+        isSubscription: false,
+        remainingCount: 14,
+        loanPrincipal: 16_000_000n,
+        loanTotalCount: 24,
+      });
+      await saveRule(mainDevice.db, mainHhId, {
         name: 'Cicilan HP',
         amount: 450_000n,
         dayOfMonth: Number(addDays(today, -3).slice(8, 10)),
         walletId: bca.id,
         isSubscription: false,
         remainingCount: 5,
+        loanPrincipal: 4_500_000n,
+        loanTotalCount: 12,
       });
       await saveRule(mainDevice.db, mainHhId, {
         name: 'Netflix',
@@ -380,6 +395,75 @@ test.describe.serial('Stage 2a visual, accessibility, and keyboard verification'
         isSubscription: true,
         remainingCount: null,
       });
+
+      // Regular goal + annual goals (one due this month with shortfall) + personal debts for Stage 2b
+      await saveGoal(mainDevice.db, mainHhId, {
+        kind: 'regular',
+        name: 'Mudik Lebaran',
+        targetAmount: 4_000_000n,
+        deadline: addMonths(monthOf(today), 6),
+        monthlyContribution: 0n,
+      });
+      await saveAnnual(mainDevice.db, mainHhId, {
+        name: 'Pajak motor',
+        amount: 450_000n,
+        deadline: monthOf(today),
+        collected: 300_000n,
+      });
+      await saveAnnual(mainDevice.db, mainHhId, {
+        name: 'Daftar ulang sekolah',
+        amount: 1_200_000n,
+        deadline: addMonths(monthOf(today), 7),
+        collected: 300_000n,
+      });
+      await createDebt(mainDevice.db, mainHhId, {
+        direction: 'owe',
+        name: 'Kak Dewi',
+        amount: 1_000_000n,
+        walletId: bca.id,
+        promise: null,
+        paidBy: mainAdminUser.id,
+        occurredOn: prevDay,
+      });
+      await createDebt(mainDevice.db, mainHhId, {
+        direction: 'lent',
+        name: 'Budi',
+        amount: 500_000n,
+        walletId: bca.id,
+        promise: 'Janji dikembalikan Jan 2027.',
+        paidBy: mainAdminUser.id,
+        occurredOn: prevDay,
+      });
+
+      // Previous-week expense so Monday clock shows weekly summary on Beranda
+      const todayDow =
+        (new Date(`${today}T00:00:00Z`).getUTCDay() + 6) % 7;
+      const lastWeekDay = addDays(addDays(today, -todayDow), -3);
+      await writeLocal(
+        mainDevice.db,
+        'transactions',
+        {
+          id: crypto.randomUUID(),
+          household_id: mainHhId,
+          kind: 'expense',
+          occurred_on: lastWeekDay,
+          wallet_id: bca.id,
+          to_wallet_id: null,
+          amount: '320000',
+          category_id: dapur.id,
+          paid_by: mainAdminUser.id,
+          note: 'Belanja mingguan',
+          tags: [],
+          parent_id: null,
+          splits: null,
+          goal_id: null,
+          rule_id: null,
+          debt_id: null,
+          deleted_at: null,
+          created_at: new Date(baseMs + 500).toISOString(),
+        },
+        baseMs + 500,
+      );
 
       // Unallocated salary inside period -> triggers pending allocation notice so AllocSheet opens without writes
       await writeLocal(
@@ -543,7 +627,7 @@ test.describe.serial('Stage 2a visual, accessibility, and keyboard verification'
   });
 
   for (const combo of MATRIX) {
-    test(`all Stage 1 + 2a screens and sheets pass axe, overflow, dark hero, and screenshots at ${combo.label}`, async ({
+    test(`all Stage 1 + 2a + 2b screens and sheets pass axe, overflow, dark hero, and screenshots at ${combo.label}`, async ({
       browser,
     }) => {
       test.setTimeout(180_000);
@@ -676,6 +760,28 @@ test.describe.serial('Stage 2a visual, accessibility, and keyboard verification'
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
 
+        // 5b. AnnualPaySheet (from Pajak motor due notice)
+        await page
+          .locator('.notice')
+          .filter({ hasText: 'Pajak motor jatuh tempo bulan ini' })
+          .getByRole('button', { name: 'Sudah dibayar', exact: true })
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect(
+          dialog.getByRole('heading', { name: 'Bayar Pajak motor', exact: true }),
+        ).toBeVisible();
+        await page.waitForTimeout(350);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'annual-pay-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
         // 6. ClosePeriod screen (from last-day notice)
         await page
           .getByRole('button', { name: 'Tutup bulan', exact: true })
@@ -747,6 +853,107 @@ test.describe.serial('Stage 2a visual, accessibility, and keyboard verification'
         });
         await page.keyboard.press('Escape');
         await expect(dialog).toBeHidden();
+
+        // 9b. AnnualSheet (from Tambah biaya tahunan on Plan)
+        await page
+          .getByRole('button', { name: 'Tambah biaya tahunan', exact: true })
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect(
+          dialog.getByRole('heading', {
+            name: 'Tambah biaya tahunan',
+            exact: true,
+          }),
+        ).toBeVisible();
+        await page.waitForTimeout(350);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'annual-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // 9c. Savings screen (Tabungan with goals, annual fund, holding, debts, installments)
+        await page
+          .getByRole('button', { name: 'Tabungan', exact: true })
+          .click();
+        await expect(
+          page.getByRole('heading', { name: 'Tabungan', exact: true }),
+        ).toBeVisible();
+        await expect(page.getByText('Utang ke Kak Dewi')).toBeVisible();
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'savings',
+          hasHero: true,
+          fullPage: true,
+        });
+
+        // 9d. GoalEditSheet (Tambah tujuan)
+        await page
+          .getByRole('button', { name: 'Tambah tujuan', exact: true })
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect(
+          dialog.getByRole('heading', { name: 'Tambah tujuan', exact: true }),
+        ).toBeVisible();
+        await page.waitForTimeout(350);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'goal-edit-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // 9e. DebtNewSheet (Catat utang)
+        await page
+          .getByRole('button', { name: 'Catat utang', exact: true })
+          .click();
+        await expect(dialog).toBeVisible();
+        await expect(
+          dialog.getByRole('heading', { name: 'Catat utang', exact: true }),
+        ).toBeVisible();
+        await page.waitForTimeout(350);
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'debt-new-sheet',
+          hasHero: true,
+          fullPage: false,
+          checkSheetOverflow: true,
+        });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+
+        // 9f. Payoff screen (Rencana pelunasan)
+        await page
+          .getByRole('button', { name: 'Rencana pelunasan', exact: true })
+          .click();
+        await expect(
+          page.getByRole('heading', { name: 'Rencana pelunasan', exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole('heading', { name: 'Bunga tertinggi dulu' }),
+        ).toBeVisible();
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'payoff',
+          hasHero: true,
+          fullPage: true,
+        });
+        await page.getByRole('button', { name: 'Kembali', exact: true }).click();
+        await expect(
+          page.getByRole('heading', { name: 'Tabungan', exact: true }),
+        ).toBeVisible();
 
         // Back to Home -> 10. History
         await page.getByRole('button', { name: 'Beranda', exact: true }).click();
@@ -866,6 +1073,42 @@ test.describe.serial('Stage 2a visual, accessibility, and keyboard verification'
         await expect(dialog).toBeHidden();
       } finally {
         await mainContext.close();
+      }
+
+      // 16. Home on mocked Monday showing BOTH annual cost due reminder and weekly summary
+      const todayNow = todayIn('Asia/Jakarta');
+      const dowNow =
+        (new Date(`${todayNow}T00:00:00Z`).getUTCDay() + 6) % 7;
+      const thisMonday = addDays(todayNow, -dowNow);
+      const weeklyContext = await browser.newContext({
+        viewport: { width: combo.width, height: combo.height },
+        colorScheme: combo.theme,
+        storageState: mainStorageState,
+      });
+      await weeklyContext.addInitScript((theme) => {
+        window.localStorage.setItem('pairwise.theme', theme);
+      }, combo.theme);
+      try {
+        const page = await weeklyContext.newPage();
+        await page.clock.install({
+          time: new Date(`${thisMonday}T09:00:00+07:00`),
+        });
+        await page.goto('/');
+        await expect(
+          page.getByText('Pajak motor jatuh tempo bulan ini'),
+        ).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByText(/Ringkasan minggu lalu,/)).toBeVisible({
+          timeout: 15_000,
+        });
+        await waitForFontsAndPaint(page);
+        await verifyView(page, {
+          combo,
+          viewName: 'home-weekly',
+          hasHero: true,
+          fullPage: true,
+        });
+      } finally {
+        await weeklyContext.close();
       }
     });
   }
